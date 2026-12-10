@@ -1,0 +1,32 @@
+{
+  "name": "portfolio-tracker",
+  "private": true,
+  "version": "1.0.0",
+  "type": "module",
+  "description": "Personal investment tracker: reads My_Investments.xlsx, fetches live prices, calculates profit.",
+  "scripts": {
+    "dev": "concurrently -k -n api,web -c blue,magenta \"node --watch server/index.js\" \"vite --config web/vite.config.js\"",
+    "build": "vite build --config web/vite.config.js",
+    "start": "node server/index.js",
+    "demo": "cross-env PRICE_MODE=demo node server/index.js",
+    "test": "node --test \"server/test/*.test.js\"",
+    "check": "node server/check.js",
+    "setup": "npm install && npm run build"
+  },
+  "dependencies": {
+    "express": "^4.21.2",
+    "xlsx": "^0.18.5"
+  },
+  "devDependencies": {
+    "@tailwindcss/vite": "^4.1.12",
+    "@vitejs/plugin-react": "^5.0.0",
+    "concurrently": "^9.1.0",
+    "react": "^19.1.1",
+    "react-dom": "^19.1.1",
+    "react-router-dom": "^7.1.0",
+    "recharts": "^2.15.0",
+    "tailwindcss": "^4.1.12",
+    "vite": "^7.1.2",
+    "cross-env": "^7.0.3"
+  }
+}

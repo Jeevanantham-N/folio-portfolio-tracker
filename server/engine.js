@@ -1,0 +1,256 @@
+// Pure calculation engine. No network, no files: everything comes in as arguments, so it can be tested exactly.
+//
+//   profit (overall)   = value now + money received (sales, dividends, interest) - money paid (purchases + all fees)
+//   profit (a period)  = (value at end - value at start) + received in period - paid in period
+//   value at start     = quantity held at the start x price at the start   (USD assets: x USD/INR of that date)
+//
+// Nothing is guessed: if a price is missing, the affected number is null and the totals say which assets are left out.
+
+const DAY = 86400000;
+const EPS = 1e-9;
+export const iso = (d) => d.toISOString().slice(0, 10);
+export const addDays = (s, n) => iso(new Date(Date.parse(s + 'T00:00:00Z') + n * DAY));
+export const daysBetween = (a, b) => Math.round((Date.parse(b + 'T00:00:00Z') - Date.parse(a + 'T00:00:00Z')) / DAY);
+const lastDayOfPrevMonth = (today) => addDays(today.slice(0, 7) + '-01', -1);
+const lastDayOfPrevYear = (today) => addDays(today.slice(0, 4) + '-01-01', -1);
+const sum = (a, f) => a.reduce((s, x) => s + f(x), 0);
+const nn = (v) => (typeof v === 'number' && Number.isFinite(v) ? v : null);
+const cmp = (a, b) => (a < b ? -1 : a > b ? 1 : 0);
+
+/** f(date) -> last close whose bar date <= date, or null. series ascending [{date, close}]. */
+export function makeLookup(series) {
+  const d = (series || []).map((s) => s.date), v = (series || []).map((s) => s.close);
+  return (date) => {
+    let lo = 0, hi = d.length - 1, ans = -1;
+    while (lo <= hi) { const m = (lo + hi) >> 1; if (d[m] <= date) { ans = m; lo = m + 1; } else hi = m - 1; }
+    return ans < 0 ? null : v[ans];
+  };
+}
+
+/** XIRR for [{date, amount}] (negative = money out). null when it cannot be solved. */
+export function xirr(flows) {
+  const f = flows.filter((x) => x.amount && Number.isFinite(x.amount)).sort((a, b) => cmp(a.date, b.date));
+  if (f.length < 2 || !f.some((x) => x.amount < 0) || !f.some((x) => x.amount > 0)) return null;
+  const t0 = f[0].date;
+  const npv = (r) => sum(f, (x) => x.amount / Math.pow(1 + r, daysBetween(t0, x.date) / 365));
+  let lo = -0.999, hi = 1000, flo = npv(lo);
+  const fhi = npv(hi);
+  if (!Number.isFinite(flo) || !Number.isFinite(fhi) || flo * fhi > 0) return null;
+  for (let i = 0; i < 200; i++) {
+    const mid = (lo + hi) / 2, fm = npv(mid);
+    if (Math.abs(fm) < 1e-9) return mid;
+    if (flo * fm <= 0) hi = mid; else { lo = mid; flo = fm; }
+  }
+  return (lo + hi) / 2;
+}
+
+/** FIFO lot matching with same-day buys matched first (reproduces Groww's capital-gains reports). Own currency, fees excluded. */
+export function fifo(txns) {
+  const rank = { BUY: 0, SELL: 1, COIN_FEE: 1 };
+  const sorted = [...txns].sort((a, b) => cmp(a.date, b.date) || rank[a.type] - rank[b.type]);
+  const lots = [], realised = [], problems = [];
+  for (const t of sorted) {
+    if (t.type === 'BUY') { lots.push({ date: t.date, left: t.quantity, unit: t.amount / t.quantity }); continue; }
+    let q = t.quantity;
+    const perUnit = t.type === 'SELL' ? t.amount / t.quantity : 0;      // a coin fee brings no money in
+    const cand = lots.filter((l) => l.left > EPS).sort((a, b) => ((a.date !== t.date) - (b.date !== t.date)) || cmp(a.date, b.date));
+    for (const l of cand) {
+      if (q <= EPS) break;
+      const m = Math.min(q, l.left);
+      realised.push({ date: t.date, kind: t.type, qty: m, cost: m * l.unit, proceeds: m * perUnit, gain: m * (perUnit - l.unit), buyDate: l.date, days: daysBetween(l.date, t.date) });
+      l.left -= m; q -= m;
+    }
+    if (q > 1e-6) problems.push(`${t.date}: ${t.type} of ${t.quantity} is more than you held (short by ${+q.toFixed(8)})`);
+  }
+  const open = lots.filter((l) => l.left > EPS).map((l) => ({ date: l.date, qty: l.left, unit: l.unit, cost: l.left * l.unit }));
+  return { open, realised, problems };
+}
+
+export function buildPortfolio({ assets, transactions, dividends, prices, fx, today }) {
+  const warnings = [];
+  const fxLookup = fx?.series?.length ? makeLookup(fx.series) : null;
+  const fxFirst = nn(fx?.series?.[0]?.close);
+  const fxNow = nn(fx?.current) ?? nn(fx?.series?.[fx.series.length - 1]?.close);
+  /** USD/INR on a date (last known rate on or before it). Today and later use the live rate. */
+  const fxAt = (date) => (date >= today && fxNow != null ? fxNow : nn(fxLookup ? (fxLookup(date) ?? fxFirst) : null) ?? fxNow);
+
+  const byAsset = Object.fromEntries(assets.map((a) => [a.id, { meta: a, txns: [], divs: [] }]));
+  for (const t of transactions) if (byAsset[t.asset]) byAsset[t.asset].txns.push(t);
+  for (const d of dividends) if (d.asset && byAsset[d.asset]) byAsset[d.asset].divs.push(d);
+
+  const out = [];
+  for (const a of assets) {
+    const { meta, txns, divs } = byAsset[a.id];
+    const usd = meta.currency === 'USD';
+    const conv = (date) => (usd ? fxAt(date) : 1);
+    const pr = prices?.[a.id] || null;
+    const priceNow = nn(pr?.current);
+    const lookup = makeLookup(pr?.series || []);
+    const sorted = [...txns].sort((x, y) => cmp(x.date, y.date));
+    const qtyAt = (date) => sum(sorted.filter((t) => t.date <= date), (t) => (t.type === 'BUY' ? t.quantity : -t.quantity));
+
+    // ---- every money flow, in the asset's own currency (N) and in rupees (I)
+    let inrEstimated = false;
+    const flows = sorted.map((t) => {
+      const paidN = t.type === 'BUY' ? t.amount + t.fee : t.fee;
+      const recvN = t.type === 'SELL' ? t.amount : 0;
+      const f = conv(t.date);
+      let paidI, recvI;
+      if (t.inrAmount != null && t.type === 'BUY') { paidI = t.inrAmount; recvI = 0; }          // exact rupees you typed in
+      else if (t.inrAmount != null && t.type === 'SELL') { paidI = 0; recvI = t.inrAmount; }
+      else { paidI = f == null ? null : paidN * f; recvI = f == null ? null : recvN * f; if (usd) inrEstimated = true; }
+      return { date: t.date, paidN, recvN, paidI, recvI };
+    });
+    const divFlows = divs.map((d) => { const n = d.amount - d.tax, f = conv(d.date); return { date: d.date, n, i: f == null ? null : n * f }; });
+    const bad = (fl, dv) => fl.some((x) => x.paidI == null || x.recvI == null) || dv.some((x) => x.i == null);
+    const inrBroken = bad(flows, divFlows);
+
+    const qty = qtyAt('9999-12-31');
+    const paidN = sum(flows, (x) => x.paidN), recvN = sum(flows, (x) => x.recvN), divN = sum(divFlows, (x) => x.n);
+    const feesN = sum(sorted, (t) => t.fee);
+    const paidI = inrBroken ? null : sum(flows, (x) => x.paidI), recvI = inrBroken ? null : sum(flows, (x) => x.recvI), divI = inrBroken ? null : sum(divFlows, (x) => x.i);
+
+    const valueN = qty > EPS ? (priceNow == null ? null : qty * priceNow) : 0;
+    const fNow = usd ? fxNow : 1;
+    const valueI = valueN == null || fNow == null ? null : valueN * fNow;
+    const profitN = valueN == null ? null : valueN + recvN + divN - paidN;
+    const profitI = valueI == null || inrBroken ? null : valueI + recvI + divI - paidI;
+
+    // ---- FIFO: realised vs unrealised (own currency, fees excluded - as brokers report it)
+    const lots = fifo(sorted);
+    lots.problems.forEach((p) => warnings.push({ level: 'error', asset: a.id, text: `${a.id}: ${p}` }));
+    const realisedN = sum(lots.realised, (r) => r.gain);
+    const costOpenN = sum(lots.open, (l) => l.cost);
+
+    // ---- profit in a period that starts after the close of refDate
+    const period = (label, refDate, startPrice) => {
+      const q0 = qtyAt(refDate);
+      let vsN = 0, vsI = 0, ok = true;
+      if (q0 > EPS) {
+        const f0 = conv(refDate);
+        if (startPrice == null || f0 == null) ok = false; else { vsN = q0 * startPrice; vsI = vsN * f0; }
+      }
+      const after = flows.filter((x) => x.date > refDate), dAfter = divFlows.filter((x) => x.date > refDate);
+      const broken = bad(after, dAfter);
+      const pN = sum(after, (x) => x.paidN), rN = sum(after, (x) => x.recvN), dN = sum(dAfter, (x) => x.n);
+      const pI = broken ? null : sum(after, (x) => x.paidI), rI = broken ? null : sum(after, (x) => x.recvI), dI = broken ? null : sum(dAfter, (x) => x.i);
+      if (!ok || valueN == null) return { label, refDate, ok: false, profitN: null, profitI: null, baseI: null, pct: null };
+      const profitNp = valueN - vsN + rN + dN - pN;
+      const profitIp = broken || valueI == null ? null : valueI - vsI + rI + dI - pI;
+      const baseI = broken ? null : vsI + pI;
+      return { label, refDate, ok: profitIp != null, profitN: profitNp, profitI: profitIp, baseI, pct: profitIp != null && baseI > EPS ? profitIp / baseI : null };
+    };
+    const prev = pr?.prevClose || null;
+    const periods = {
+      d1: period('24h', prev?.date ?? addDays(today, -1), prev?.price ?? null),
+      m: period('month', lastDayOfPrevMonth(today), lookup(lastDayOfPrevMonth(today))),
+      y: period('year', lastDayOfPrevYear(today), lookup(lastDayOfPrevYear(today))),
+    };
+
+    // ---- annualised return (XIRR) in rupees
+    const xf = [];
+    for (const f of flows) { if (f.paidI) xf.push({ date: f.date, amount: -f.paidI }); if (f.recvI) xf.push({ date: f.date, amount: f.recvI }); }
+    for (const d of divFlows) if (d.i) xf.push({ date: d.date, amount: d.i });
+    if (valueI) xf.push({ date: today, amount: valueI });
+
+    out.push({
+      id: a.id, name: a.name, class: a.class, account: a.account, currency: a.currency,
+      price: { value: priceNow, status: pr?.status || 'NONE', source: pr?.source || null, asOf: pr?.asOf || null, message: pr?.message || null,
+               prevClose: nn(prev?.price), dayChangePct: priceNow != null && prev?.price ? priceNow / prev.price - 1 : null },
+      quantity: qty, avgCost: qty > EPS ? costOpenN / qty : null,
+      paid: { native: paidN, inr: paidI }, received: { native: recvN, inr: recvI }, dividends: { native: divN, inr: divI }, fees: feesN,
+      value: { native: valueN, inr: valueI },
+      profit: { native: profitN, inr: profitI, pct: profitI != null && paidI > EPS ? profitI / paidI : null },
+      periods, inrEstimated,
+      breakdown: { realised: realisedN, unrealised: valueN == null ? null : valueN - costOpenN, dividends: divN, fees: feesN, currency: meta.currency },
+      openLots: lots.open, realisedLots: lots.realised,
+      xirr: { rate: inrBroken || valueI == null ? null : xirr(xf), shortHistory: sorted.length ? daysBetween(sorted[0].date, today) < 365 : true },
+      firstDate: sorted[0]?.date || null,
+      _xf: xf,
+    });
+  }
+
+  // ---- interest on cash (not tied to an asset)
+  const intr = dividends.filter((d) => !d.asset).map((d) => {
+    const n = d.amount - d.tax, f = d.currency === 'USD' ? fxAt(d.date) : 1;
+    return { date: d.date, i: f == null ? null : n * f };
+  });
+  const interestInr = sum(intr, (d) => d.i ?? 0);
+
+  // ---- portfolio totals (INR). Assets with no price are left out and listed, never guessed.
+  const have = out.filter((x) => x.profit.inr != null);
+  const left = out.filter((x) => x.profit.inr == null).map((x) => x.id);
+  const total = {
+    valueInr: sum(out.filter((x) => x.value.inr != null), (x) => x.value.inr),
+    paidInr: sum(have, (x) => x.paid.inr), receivedInr: sum(have, (x) => x.received.inr), dividendsInr: sum(have, (x) => x.dividends.inr),
+    interestInr, profitInr: sum(have, (x) => x.profit.inr) + interestInr, missing: left, complete: left.length === 0,
+  };
+  total.pct = total.paidInr > 0 ? total.profitInr / total.paidInr : null;
+  total.periods = {};
+  for (const k of ['d1', 'm', 'y']) {
+    const ps = out.map((x) => x.periods[k]);
+    const okPs = ps.filter((p) => p.ok);
+    const ref = k === 'm' ? lastDayOfPrevMonth(today) : k === 'y' ? lastDayOfPrevYear(today) : addDays(today, -1);
+    const profit = sum(okPs, (p) => p.profitI) + sum(intr.filter((d) => d.date > ref), (d) => d.i ?? 0);
+    const base = sum(okPs, (p) => p.baseI ?? 0);
+    const allOk = okPs.length === ps.length;
+    total.periods[k] = { profitInr: profit, pct: allOk && base > EPS ? profit / base : null, complete: allOk, missing: out.filter((x, i) => !ps[i].ok).map((x) => x.id) };
+  }
+  const firstEver = out.map((x) => x.firstDate).filter(Boolean).sort()[0];
+  const xfAll = [...out.flatMap((x) => x._xf), ...intr.filter((d) => d.i).map((d) => ({ date: d.date, amount: d.i }))];
+  total.xirr = { rate: left.length ? null : xirr(xfAll), shortHistory: firstEver ? daysBetween(firstEver, today) < 365 : true };
+
+  // ---- allocation by class
+  const classes = {};
+  for (const x of out) if (x.value.inr != null && x.value.inr > 0) classes[x.class] = (classes[x.class] || 0) + x.value.inr;
+  const allocation = Object.entries(classes).map(([c, v]) => ({ class: c, valueInr: v, pct: total.valueInr > 0 ? v / total.valueInr : 0 })).sort((a, b) => b.valueInr - a.valueInr);
+
+  const history = buildHistory({ out, byAsset, fxAt, today, intr, prices });
+  out.forEach((x) => delete x._xf);
+  return { assets: out, total, allocation, history, warnings };
+}
+
+/** Daily value and "money in" (paid - received - income) in rupees, so value - money in = profit. */
+function buildHistory({ out, byAsset, fxAt, today, intr, prices }) {
+  const firsts = out.map((x) => x.firstDate).filter(Boolean).sort();
+  if (!firsts.length) return { points: [], perAsset: {}, partial: false, missing: [] };
+  const dates = [];
+  for (let d = firsts[0]; d <= today; d = addDays(d, 1)) dates.push(d);
+  const missing = new Set(), perAsset = {};
+  for (const x of out) {
+    const a = byAsset[x.id], usd = x.currency === 'USD';
+    const txns = [...a.txns].sort((p, q) => cmp(p.date, q.date)), divs = [...a.divs].sort((p, q) => cmp(p.date, q.date));
+    const look = makeLookup(prices?.[x.id]?.series || []);
+    let qty = 0, ti = 0, di = 0, money = 0;
+    const rows = [];
+    for (const d of dates) {
+      while (ti < txns.length && txns[ti].date <= d) {
+        const t = txns[ti++], f = usd ? (fxAt(t.date) ?? 0) : 1;
+        qty += t.type === 'BUY' ? t.quantity : -t.quantity;
+        if (t.type === 'BUY') money += t.inrAmount ?? (t.amount + t.fee) * f;
+        else if (t.type === 'SELL') money += t.inrAmount != null ? -t.inrAmount : (t.fee - t.amount) * f;
+        else money += t.fee * f;
+      }
+      while (di < divs.length && divs[di].date <= d) { const dv = divs[di++]; money -= (dv.amount - dv.tax) * (usd ? (fxAt(dv.date) ?? 0) : 1); }
+      let val = 0;
+      if (qty > EPS) {
+        const p = d >= today ? (prices?.[x.id]?.current ?? look(d)) : look(d), f = usd ? fxAt(d) : 1;
+        if (p == null || f == null) { val = null; missing.add(x.id); } else val = qty * p * f;
+      }
+      rows.push([val, money]);
+    }
+    perAsset[x.id] = rows;
+  }
+  const ints = [...intr].sort((p, q) => cmp(p.date, q.date));
+  let im = 0, ii = 0;
+  const r2 = (n) => Math.round(n * 100) / 100;
+  const points = dates.map((d, k) => {
+    while (ii < ints.length && ints[ii].date <= d) im -= ints[ii++].i ?? 0;
+    let v = 0, m = im;
+    for (const id in perAsset) { const [val, money] = perAsset[id][k]; if (val != null) v += val; m += money; }
+    return { d, v: r2(v), m: r2(m) };
+  });
+  const per = {};
+  for (const id in perAsset) per[id] = perAsset[id].map(([v, m], k) => ({ d: dates[k], v: v == null ? null : r2(v), m: r2(m) }));
+  return { points, perAsset: per, partial: missing.size > 0, missing: [...missing] };
+}
