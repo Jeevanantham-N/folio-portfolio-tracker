@@ -1,0 +1,14 @@
+Extract the CONTENTS of this folder over your project (the paths match), then run:   npm test   and   npm run check   and   npm run build
+
+NEW FILES (price sources):  server/env.js  server/http.js  server/sources.js  server/test/prices.test.js  server/test/outage.test.js  .env.example
+CHANGED - server:           engine.js (time-weighted returns + price flags)  providers.js  prices.js  check.js  index.js (sources list for the USD/INR row)
+CHANGED - website:          web/src/App.jsx  lib.js  ui.jsx  index.css  pages/Overview.jsx  Asset.jsx  Status.jsx  Transactions.jsx
+CHANGED - other:            README.md  data/My_Investments.xlsx (Guide text only)  server/test/engine.test.js  server/test/providers.test.js
+NOT TOUCHED:                package.json  data.js  demo.js  web/index.html  vite.config.js  main.jsx  Chart.jsx
+REMOVED:                    Stooq (needs a captcha key since March 2026; shuts down 1 Jan 2027)
+
+Add these two lines to your .gitignore so keys and saved prices never reach GitHub:
+.env
+.cache/
+
+TEST-REPORT.md says what was tested and what could not be.  changes-vs-your-original.patch shows every edit line by line.
