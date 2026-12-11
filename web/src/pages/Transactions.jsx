@@ -4,7 +4,7 @@ import { Card, H2, Pill, Tag } from '../ui.jsx';
 import { dateFmt, money, qty } from '../lib.js';
 
 const label = { BUY: ['Buy', 'good'], SELL: ['Sell', 'bad'], COIN_FEE: ['Fee in coins', 'warn'], DIVIDEND: ['Dividend', 'neutral'], INTEREST: ['Interest', 'neutral'] };
-const input = 'min-h-10 rounded-full border px-4 text-sm bg-white border-gray-300 text-gray-900 placeholder:text-gray-400 dark:bg-black dark:border-gray-700 dark:text-gray-100';
+const input = 'min-h-10 rounded-full border px-4 text-sm pointer-coarse:text-base bg-white border-gray-300 text-gray-900 placeholder:text-gray-400 dark:bg-black dark:border-gray-700 dark:text-gray-100';
 
 export default function Transactions({ data }) {
   const cur = Object.fromEntries(data.assets.map((a) => [a.id, a.currency]));
@@ -34,7 +34,7 @@ export default function Transactions({ data }) {
             <li key={i} className="py-3 flex items-start justify-between gap-3">
               <div className="min-w-0">
                 <div className="flex flex-wrap items-center gap-2"><Tag kind={kd}>{lab}</Tag>
-                  {t.asset ? <Link to={`/asset/${encodeURIComponent(t.asset)}`} className="font-medium text-gray-900 dark:text-gray-100 hover:underline">{t.asset}</Link> : <span className="font-medium">Cash interest</span>}
+                  {t.asset ? <Link to={`/asset/${encodeURIComponent(t.asset)}`} className="font-medium text-gray-900 dark:text-gray-100 hover:underline py-2 -my-2 px-2 -mx-2">{t.asset}</Link> : <span className="font-medium">Cash interest</span>}
                   <span className="text-sm text-gray-500 dark:text-gray-400 num">{dateFmt(t.date)}</span></div>
                 <div className="mt-0.5 text-xs text-gray-500 dark:text-gray-400 truncate">{[t.account, t.ref && `ref ${t.ref}`].filter(Boolean).join(' · ')}</div>
               </div>

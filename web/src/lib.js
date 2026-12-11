@@ -37,6 +37,25 @@ export const ago = (iso) => {
   if (s < 129600) return `${Math.round(s / 3600)} h ago`;
   return `${Math.round(s / 86400)} days ago`;
 };
+/** A date-only value ("2026-12-10") in calendar-day words: today / yesterday / 3 days ago. */
+export const agoDate = (d) => {
+  if (!d || d.length !== 10) return '';
+  const today = new Date().toLocaleDateString('en-CA');                          // the phone's own calendar day, as YYYY-MM-DD
+  const n = Math.round((Date.parse(today + 'T00:00:00Z') - Date.parse(d + 'T00:00:00Z')) / 86400000);
+  return n <= 0 ? 'today' : n === 1 ? 'yesterday' : `${n} days ago`;
+};
+/** "as of ..." text for a price: a time with "5 min ago", or a date with "yesterday". */
+export const asOfText = (v) => (!v ? '' : v.length === 10 ? `${dateFmt(v)} (${agoDate(v)})` : `${timeFmt(v)} (${ago(v)})`);
+/** One place that decides how a price is described, so every page says the same thing. */
+export function priceState(p) {
+  const s = p?.status;
+  if (!s || s === 'NONE') return { key: 'none', label: 'No price', long: 'No price', kind: 'bad', short: null };
+  if (s === 'CACHED') return { key: 'saved', label: 'Saved', long: 'Saved price', kind: 'warn', short: 'saved price' };
+  if (s === 'DEMO') return { key: 'demo', label: 'Demo', long: 'Demo', kind: 'warn', short: null };
+  if (p.approx) return { key: 'approx', label: 'Approx.', long: 'Approx. price', kind: 'warn', short: 'approx. price' };
+  if (p.eod) return { key: 'eod', label: 'End of day', long: 'End-of-day price', kind: 'warn', short: 'end-of-day price' };
+  return { key: 'live', label: 'Live', long: 'Live', kind: 'good', short: null };
+}
 export const tone = (n) => (!ok(n) || Math.abs(n) < 0.005 ? 'flat' : n > 0 ? 'up' : 'down');
 export const toneClass = { up: 'text-[#248a3d] dark:text-[#30d158]', down: 'text-[#d70015] dark:text-[#ff453a]', flat: 'text-gray-500 dark:text-gray-400' };
 
@@ -48,14 +67,20 @@ export function usePortfolio(everyMs = 60000) {
     if (busy.current) return;
     busy.current = true;
     setState((s) => ({ ...s, refreshing: !s.loading }));
+    const ctl = new AbortController(), timer = setTimeout(() => ctl.abort(), 90000);       // never wait for ever (weak mobile signal)
     try {
-      const r = await fetch('/api/portfolio' + (force ? '?force=1' : ''), { cache: 'no-store' });
-      const j = await r.json();
-      if (!r.ok) throw new Error(j.error || `Server answered ${r.status}`);
+      const r = await fetch('/api/portfolio' + (force ? '?force=1' : ''), { cache: 'no-store', signal: ctl.signal });
+      let j = null;
+      try { j = await r.json(); } catch { /* not JSON: for example an error page from a proxy or a Wi-Fi login page */ }
+      if (!r.ok) throw new Error(j?.error || (r.status >= 502 && r.status <= 504 ? `The server is not answering (error ${r.status}). Is it running?` : `Server answered ${r.status}`));
+      if (!j || !Array.isArray(j.assets)) throw new Error('The server sent something unexpected. Try the refresh button again.');
       setState({ data: j, error: null, loading: false, refreshing: false });
     } catch (e) {
-      setState((s) => ({ data: s.data, error: e.message === 'Failed to fetch' ? 'Cannot reach the portfolio server. Is it running?' : e.message, loading: false, refreshing: false }));
-    } finally { busy.current = false; }
+      // fetch() reports "no connection" as a TypeError whose wording differs by browser (Chrome "Failed to fetch", Safari "Load failed", Firefox "NetworkError...")
+      const msg = e.name === 'AbortError' ? 'The server took too long to answer. Press the refresh button to try again.'
+        : e instanceof TypeError ? 'Cannot reach the portfolio server. Check your connection and that the server is running.' : e.message;
+      setState((s) => ({ data: s.data, error: msg, loading: false, refreshing: false }));
+    } finally { clearTimeout(timer); busy.current = false; }
   }, []);
   useEffect(() => {
     load();

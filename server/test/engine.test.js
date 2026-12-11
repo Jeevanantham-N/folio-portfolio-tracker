@@ -5,7 +5,7 @@ import { fileURLToPath } from 'node:url';
 import XLSX from 'xlsx';
 import fs from 'node:fs';
 import os from 'node:os';
-import { buildPortfolio, fifo, xirr, makeLookup } from '../engine.js';
+import { buildPortfolio, fifo, xirr, twr, makeLookup, addDays } from '../engine.js';
 import { loadWorkbook } from '../data.js';
 
 const near = (a, b, tol = 0.011, msg = '') => assert.ok(Math.abs(a - b) <= tol, `${msg} expected ${b}, got ${a}`);
@@ -103,6 +103,177 @@ test('history: value minus money-in equals profit on every day', () => {
   near(pts.find((x) => x.d === '2026-11-03').v - pts.find((x) => x.d === '2026-11-03').m, 200);
   const last = pts[pts.length - 1];
   near(last.v - last.m, p.total.profitInr);     // chart always agrees with the headline profit
+});
+
+// ------------------------------------------------------------------ returns: time-weighted (TWR) and annualised (XIRR)
+test('TWR: adding money does not change it (10% then 10% = 21%, not profit / total money in)', () => {
+  const prices = { X: { current: 121, status: 'LIVE', series: series([['2026-12-01', 100], ['2026-12-02', 110], ['2026-12-03', 110], ['2026-12-04', 121]]) } };
+  const p = buildPortfolio({ assets: [X], dividends: [], prices, fx: null, today: '2026-12-04',
+    transactions: [tx('2026-12-01', 'BUY', 100, 10000), tx('2026-12-03', 'BUY', 100, 11000)] });
+  near(p.assets[0].periods.m.pct, 0.21, 1e-9);              // 1.10 x 1.10 - 1
+  near(p.total.periods.m.pct, 0.21, 1e-9);
+  near(p.assets[0].periods.m.profitI, 3200);                // rupee profit is unchanged: 24,200 - 21,000
+  near(p.assets[0].periods.m.simplePct, 3200 / 21000, 1e-9);// the old ratio is still available, but it is not what is shown
+});
+
+test('TWR: a sale does not look like a loss', () => {
+  const prices = { X: { current: 121, status: 'LIVE', series: series([['2026-12-01', 100], ['2026-12-02', 110], ['2026-12-03', 110], ['2026-12-04', 121]]) } };
+  const p = buildPortfolio({ assets: [X], dividends: [], prices, fx: null, today: '2026-12-04',
+    transactions: [tx('2026-12-01', 'BUY', 100, 10000), tx('2026-12-03', 'SELL', 50, 5500)] });
+  near(p.assets[0].periods.m.pct, 0.21, 1e-9);
+});
+
+test('TWR: a dividend counts as return', () => {
+  const prices = { X: { current: 100, status: 'LIVE', series: series([['2026-12-01', 100], ['2026-12-02', 100], ['2026-12-03', 100]]) } };
+  const p = buildPortfolio({ assets: [X], prices, fx: null, today: '2026-12-03', transactions: [tx('2026-12-01', 'BUY', 100, 10000)],
+    dividends: [{ date: '2026-12-02', asset: 'X', type: 'DIVIDEND', amount: 100, tax: 0, currency: 'INR' }] });
+  near(p.assets[0].periods.m.pct, 0.01, 1e-9);              // 100 on 10,000
+});
+
+test('TWR: paying slightly above the closing price on a tiny holding is not blown up (a Groww/MF-style price gap)', () => {
+  const prices = { X: { current: 100, status: 'LIVE', series: series([['2026-12-01', 100], ['2026-12-02', 100]]) } };
+  const p = buildPortfolio({ assets: [X], dividends: [], prices, fx: null, today: '2026-12-02',
+    transactions: [tx('2026-12-01', 'BUY', 1, 100), tx('2026-12-02', 'BUY', 100, 10100)] });   // paid 101 a unit, close was 100
+  near(p.assets[0].periods.m.pct, 10100 / 10200 - 1, 1e-9);                                     // about -0.98%, not -100%
+});
+
+test('TWR: helper returns null when a price is missing or nothing was held', () => {
+  const dates = ['2026-12-01', '2026-12-02', '2026-12-03'], one = (rows, from) => [{ rows, from }];
+  assert.equal(twr(dates, one([[1000, 1000], [null, 1000], [1100, 1000]], '2026-12-01'), '2026-12-03'), null);
+  assert.equal(twr(dates, one([[0, 0], [0, 0], [0, 0]], '2026-12-01'), '2026-12-03'), null);
+  near(twr(dates, one([[1000, 1000], [1100, 1000], [1210, 1000]], '2026-12-01'), '2026-12-03'), 0.21, 1e-12);
+  near(twr(dates, one([[1000, 1000], [1100, 1000], [1210, 1000]], '2026-12-02'), '2026-12-03'), 0.10, 1e-12);   // only days after `from`
+  near(twr(dates, one([[1000, 1000], [1100, 1000], [1210, 1000]], '2026-12-01'), '2026-12-02'), 0.10, 1e-12);   // only days up to `toDate`
+});
+
+test('24h total on a Monday: stock starts at Friday close, crypto at Sunday - total % equals total profit / total base', () => {
+  const A = { id: 'A', name: 'A', class: 'Test', account: 'T', currency: 'INR' }, B = { ...A, id: 'B', name: 'B' };
+  const prices = {
+    A: { current: 121, status: 'LIVE', prevClose: { date: '2026-12-04', price: 110 }, series: series([['2026-12-01', 100], ['2026-12-04', 110], ['2026-12-05', 121]]) },
+    B: { current: 126, status: 'LIVE', prevClose: { date: '2026-12-06', price: 120 }, series: series([['2026-12-01', 100], ['2026-12-06', 120]]) } };
+  const p = buildPortfolio({ assets: [A, B], dividends: [], prices, fx: null, today: '2026-12-07',
+    transactions: [{ ...tx('2026-12-01', 'BUY', 10, 1000), asset: 'A' }, { ...tx('2026-12-01', 'BUY', 10, 1000), asset: 'B' }] });
+  near(p.assets[0].periods.d1.pct, 121 / 110 - 1, 1e-9);                      // 10%
+  near(p.assets[1].periods.d1.pct, 126 / 120 - 1, 1e-9);                      // 5%
+  near(p.total.periods.d1.profitInr, 170);                                    // 110 + 60
+  near(p.total.periods.d1.pct, 170 / 2300, 1e-9);                             // 7.39%, not a chain across different windows
+});
+
+test('month total: interest on cash counts as return, and a purchase on the same day is not a gain', () => {
+  const prices = { X: { current: 100, status: 'LIVE', series: series([['2026-12-01', 100], ['2026-12-05', 100]]) } };
+  const p = buildPortfolio({ assets: [X], prices, fx: null, today: '2026-12-05',
+    transactions: [tx('2026-12-01', 'BUY', 100, 10000), tx('2026-12-03', 'BUY', 100, 10000)],
+    dividends: [{ date: '2026-12-04', asset: null, type: 'INTEREST', amount: 20, tax: 0, currency: 'INR' }] });
+  near(p.total.periods.m.profitInr, 20);
+  near(p.total.periods.m.pct, 20 / 20000, 1e-9);                              // 20 earned on the 20,000 held that day
+});
+
+test('USD asset: month % includes the currency move (price +10% and dollar +5% = +15.5%)', () => {
+  const U = { ...X, id: 'U', currency: 'USD' };
+  const prices = { U: { current: 110, status: 'LIVE', series: series([['2026-11-30', 100], ['2026-12-05', 105]]), prevClose: null } };
+  const fx = { current: 94.5, series: series([['2026-11-30', 90], ['2026-12-05', 92]]) };
+  const p = buildPortfolio({ assets: [U], dividends: [], prices, fx, today: '2026-12-08', transactions: [{ date: '2026-11-01', asset: 'U', type: 'BUY', quantity: 10, amount: 1000, fee: 0 }] });
+  near(p.assets[0].periods.m.pct, (110 * 94.5) / (100 * 90) - 1, 1e-9);        // 1.155 - 1
+  near(p.total.periods.m.pct, (110 * 94.5) / (100 * 90) - 1, 1e-9);
+});
+
+test('TWR edge cases: bought today, sold out before the period, nothing held', () => {
+  const prices = { X: { current: 105, status: 'LIVE', prevClose: { date: '2026-12-07', price: 100 }, series: series([['2026-12-01', 100], ['2026-12-07', 100]]) } };
+  const base = { assets: [X], dividends: [], prices, fx: null, today: '2026-12-08' };
+  // bought today at 100, now 105: the day's return is 5% (money in at the start of the day)
+  let p = buildPortfolio({ ...base, transactions: [tx('2026-12-08', 'BUY', 10, 1000)] });
+  near(p.assets[0].periods.d1.pct, 0.05, 1e-9);
+  // bought and fully sold in October: nothing was held this month or this year after that, so there is no % (not 0, not a guess)
+  p = buildPortfolio({ ...base, transactions: [tx('2026-10-01', 'BUY', 10, 1000), tx('2026-10-20', 'SELL', 10, 1100)] });
+  assert.equal(p.assets[0].periods.m.pct, null);
+  assert.equal(p.total.periods.m.pct, null);
+  // no transactions at all: nothing breaks
+  p = buildPortfolio({ ...base, transactions: [] });
+  assert.equal(p.total.periods.y.pct, null);
+});
+
+test('the price block sent to the page carries the end-of-day / approximate flags and the sources tried (empty list when there is none)', () => {
+  const at = [{ source: 'Yahoo Finance', ok: false, skipped: null, error: 'x answered HTTP 429', kind: 'rate-limit', used: false }];
+  const prices = { X: { current: 100, status: 'LIVE', eod: true, approx: false, attempts: at, attemptsAt: '2026-12-08T05:00:00.000Z', series: series([['2026-12-01', 100]]) } };
+  let p = buildPortfolio({ assets: [X], dividends: [], prices, fx: null, today: '2026-12-08', transactions: [tx('2026-12-01', 'BUY', 1, 100)] }).assets[0].price;
+  assert.equal(p.eod, true); assert.equal(p.approx, false); assert.deepEqual(p.attempts, at); assert.equal(p.checkedAt, '2026-12-08T05:00:00.000Z');
+  p = buildPortfolio({ assets: [X], dividends: [], prices: { X: { current: 100, status: 'LIVE', series: [] } }, fx: null, today: '2026-12-08', transactions: [tx('2026-12-01', 'BUY', 1, 100)] }).assets[0].price;
+  assert.deepEqual(p.attempts, []); assert.equal(p.checkedAt, null); assert.equal(p.eod, false); assert.equal(p.approx, false);
+});
+
+// A second, separate way of working out the same numbers - straight from the trades and prices, no daily history rows - checked on random data.
+test('TWR: engine equals an independent calculation on 60 random portfolios (month, year, total)', () => {
+  let seed = 12345; const rnd = () => { seed = (seed * 1664525 + 1013904223) % 4294967296; return seed / 4294967296; };
+  const today = '2026-12-10', ids = ['P', 'Q'], dayList = (from) => { const o = []; for (let d = from; d <= today; d = addDays(d, 1)) o.push(d); return o; };
+  const independent = (trades, px, ref) => {      // px: date -> close. Returns the product of day factors after `ref`
+    let g = 1, n = 0;
+    for (const d of dayList(addDays(ref, 1))) {
+      const prev = addDays(d, -1), held = (day) => trades.filter((t) => t.date <= day).reduce((q, t) => q + (t.type === 'BUY' ? t.quantity : -t.quantity), 0);
+      const v0 = held(prev) * px(prev), v1 = held(d) * px(d);
+      const inn = trades.filter((t) => t.date === d && t.type === 'BUY').reduce((s2, t) => s2 + t.amount + t.fee, 0);
+      const out = trades.filter((t) => t.date === d && t.type === 'SELL').reduce((s2, t) => s2 + t.amount - t.fee, 0);
+      if (v0 + inn <= 1) continue; g *= (v1 + out) / (v0 + inn); n++;
+    }
+    return n ? g - 1 : null;
+  };
+  let checked = 0;
+  for (let run = 0; run < 60; run++) {
+    const assets = ids.map((id) => ({ id, name: id, class: 'Test', account: 'T', currency: 'INR' })), prices = {}, all = [], per = {};
+    for (const id of ids) {
+      const start = addDays('2025-10-01', Math.floor(rnd() * 60)), closes = {}; let c = 50 + rnd() * 100;
+      const ser = dayList(start).map((d) => { c *= 1 + (rnd() - 0.5) * 0.06; closes[d] = c; return { date: d, close: c }; });
+      prices[id] = { current: ser[ser.length - 1].close, status: 'LIVE', series: ser };
+      const trades = []; let qty = 0;
+      for (let i = 0; i < 2 + Math.floor(rnd() * 8); i++) {
+        const d = ser[Math.floor(rnd() * ser.length)].date, buy = qty < 1 || rnd() < 0.6, q = buy ? 1 + Math.floor(rnd() * 20) : Math.max(1, Math.floor(qty * rnd()));
+        trades.push({ date: d, type: buy ? 'BUY' : 'SELL', quantity: q, amount: Math.round(q * closes[d] * (0.98 + rnd() * 0.04) * 100) / 100, fee: rnd() < 0.5 ? 0 : Math.round(rnd() * 500) / 100, asset: id });
+      }
+      trades.sort((p1, p2) => (p1.date < p2.date ? -1 : p1.date > p2.date ? 1 : p1.type === 'BUY' ? -1 : 1));   // buys before sells on a day, so never oversold
+      qty = 0; for (const t of trades) { qty += t.type === 'BUY' ? t.quantity : -t.quantity; if (qty < 0) { t.type = 'BUY'; qty += 2 * t.quantity; } }
+      per[id] = { trades, closes, first: trades[0].date }; all.push(...trades);
+    }
+    const p = buildPortfolio({ assets, dividends: [], prices, fx: null, today, transactions: all });
+    for (const [k, ref] of [['m', '2026-11-30'], ['y', '2025-12-31']]) {
+      for (const a of p.assets) {
+        if (!a.periods[k].ok) continue;
+        const want = independent(per[a.id].trades, (d) => (d >= today ? prices[a.id].current : per[a.id].closes[d] ?? per[a.id].closes[addDays(d, -1)] ?? 0), ref);
+        if (want == null) { assert.equal(a.periods[k].pct, null); continue; }
+        near(a.periods[k].pct, want, 1e-9, `run ${run} ${a.id} ${k}`); checked++;
+      }
+      // whole portfolio: day factors from the SUM of the two assets
+      const ok = p.assets.every((a) => a.periods[k].ok); if (!ok) continue;
+      let g = 1, n = 0;
+      for (const d of dayList(addDays(ref, 1))) {
+        let v0 = 0, v1 = 0, cf = 0; const prev = addDays(d, -1);
+        for (const id of ids) {
+          const t = per[id].trades, held = (day) => t.filter((x) => x.date <= day).reduce((q, x) => q + (x.type === 'BUY' ? x.quantity : -x.quantity), 0);
+          const px = (day) => (day >= today ? prices[id].current : per[id].closes[day] ?? 0);
+          v0 += held(prev) * (per[id].closes[prev] ?? 0); v1 += held(d) * px(d);
+          cf += t.filter((x) => x.date === d).reduce((s2, x) => s2 + (x.type === 'BUY' ? x.amount + x.fee : -(x.amount - x.fee)), 0);
+        }
+        const base = v0 + Math.max(cf, 0); if (base <= 1) continue; g *= (v1 + Math.max(-cf, 0)) / base; n++;
+      }
+      if (n) { near(p.total.periods[k].pct, g - 1, 1e-9, `run ${run} total ${k}`); checked++; }
+    }
+  }
+  assert.ok(checked > 150, `only ${checked} comparisons were made`);
+});
+
+test('portfolio XIRR includes the value held today (1,000 -> 1,100 after exactly one year = 10% a year)', () => {
+  const prices = { X: { current: 110, status: 'LIVE', series: series([['2025-12-11', 100], ['2026-12-11', 110]]) } };
+  const p = buildPortfolio({ assets: [X], dividends: [], prices, fx: null, today: '2026-12-11', transactions: [tx('2025-12-11', 'BUY', 10, 1000)] });
+  near(p.total.xirr.rate, 0.10, 1e-6);
+  near(p.assets[0].xirr.rate, 0.10, 1e-6);
+});
+
+test('portfolio XIRR with two assets equals XIRR of all their money flows plus the total value today', () => {
+  const Y = { id: 'Y', name: 'Y', class: 'Test', account: 'T', currency: 'INR' };
+  const prices = { X: { current: 110, status: 'LIVE', series: series([['2025-12-11', 100], ['2026-12-11', 110]]) },
+                   Y: { current: 60, status: 'LIVE', series: series([['2026-06-11', 50], ['2026-12-11', 60]]) } };
+  const p = buildPortfolio({ assets: [X, Y], dividends: [], prices, fx: null, today: '2026-12-11',
+    transactions: [tx('2025-12-11', 'BUY', 10, 1000), { ...tx('2026-06-11', 'BUY', 20, 1000), asset: 'Y' }] });
+  const expected = xirr([{ date: '2025-12-11', amount: -1000 }, { date: '2026-06-11', amount: -1000 }, { date: '2026-12-11', amount: 1100 + 1200 }]);
+  near(p.total.xirr.rate, expected, 1e-9);
 });
 
 // ------------------------------------------------------------------ duplicate + bad row protection

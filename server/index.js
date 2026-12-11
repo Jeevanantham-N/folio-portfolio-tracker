@@ -49,7 +49,7 @@ export async function compute(force = false) {
   return {
     generatedAt: new Date().toISOString(), today, mode: MODE,
     file: { name: path.basename(DATA_FILE), modified: data.meta.modified },
-    fx: { current: fx.current, status: fx.status, source: fx.source || null, asOf: fx.asOf || null, message: fx.message || null },
+    fx: { current: fx.current, status: fx.status, source: fx.source || null, asOf: fx.asOf || null, message: fx.message || null, attempts: Array.isArray(fx.attempts) ? fx.attempts : [], checkedAt: fx.attemptsAt || null },
     total: p.total, allocation: p.allocation, assets: p.assets, history: p.history,
     transactions: data.transactions.map((t) => ({ date: t.date, asset: t.asset, type: t.type, quantity: t.quantity, amount: t.amount, fee: t.fee, account: t.account, ref: t.ref, source: t.source, notes: t.notes, inrAmount: t.inrAmount })),
     dividends: data.dividends, notes: data.notes, issues, statementChecks: statementChecks(data),

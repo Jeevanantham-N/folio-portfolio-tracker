@@ -4,6 +4,9 @@
 //   profit (a period)  = (value at end - value at start) + received in period - paid in period
 //   value at start     = quantity held at the start x price at the start   (USD assets: x USD/INR of that date)
 //
+//   return % (24h / month / year) = TIME-WEIGHTED return (TWR): daily returns chained together, so money you add or take out
+//                        does not change it. Day return = (value today + money out) / (value yesterday + money in).
+//   return % (overall)   = profit / money paid (a simple ratio, NOT annualised). The annualised overall rate is the XIRR.
 // Nothing is guessed: if a price is missing, the affected number is null and the totals say which assets are left out.
 
 const DAY = 86400000;
@@ -42,6 +45,43 @@ export function xirr(flows) {
     if (flo * fm <= 0) hi = mid; else { lo = mid; flo = fm; }
   }
   return (lo + hi) / 2;
+}
+
+/**
+ * Time-weighted return of one or more holdings over a window, from daily rows [value, moneyIn] (moneyIn is cumulative:
+ * paid - received - income). `parts` is a list of { rows, from }: each holding counts on the days after its `from` date.
+ * `extra` is an optional list of { cum, from } cumulative money-in series with no value attached (interest on cash).
+ * For each day, the change in moneyIn is that day's net money flow, added up across the holdings (so moving money from one holding to
+ * another inside the portfolio nets out). Money added is assumed to arrive at the START of the day and money taken out at the END:
+ *     day factor = (value today + money out) / (value yesterday + money in);     TWR = product of the day factors - 1.
+ * Purchases are not a gain, sales are not a loss, a dividend counts as return. Start-of-day for purchases matters because the price you
+ * paid is rarely exactly the closing price: the gap is spread over the whole base instead of being blown up on a tiny holding.
+ * The day of a first purchase counts too (money in at the start, value at the close), so fees and the gap between your price and the
+ * close show up on that day. Days with (almost) nothing to measure are skipped. Returns null when it cannot be worked out (a price is missing, or nothing was
+ * held in the window): never a guess.
+ * Use it for windows where all holdings share one start date (month, year). For a single day it equals profit / (start value + money added).
+ */
+export function twr(dates, parts, toDate, extra = []) {
+  if (!dates?.length || !parts?.length) return null;
+  let g = 1, used = 0;
+  for (let k = 0; k < dates.length; k++) {
+    if (dates[k] > toDate) break;
+    let v0 = 0, v1 = 0, cf = 0, any = false;
+    for (const { rows, from } of parts) {
+      if (dates[k] <= from) continue;
+      const a = k ? rows[k - 1] : [0, 0], b = rows[k];         // the day before the history starts: nothing held, nothing paid
+      if (a[0] == null || b[0] == null) return null;          // a price is missing: do not guess
+      v0 += a[0]; v1 += b[0]; cf += b[1] - a[1]; any = true;
+    }
+    if (k) for (const { cum, from } of extra) if (dates[k] > from) cf += cum[k] - cum[k - 1];
+    if (!any) continue;
+    const base = v0 + Math.max(cf, 0);
+    if (base <= 1) continue;                                   // nothing (or dust) held: nothing to measure today
+    const f = (v1 + Math.max(-cf, 0)) / base;
+    if (!Number.isFinite(f)) return null;
+    g *= f; used++;
+  }
+  return used ? g - 1 : null;
 }
 
 /** FIFO lot matching with same-day buys matched first (reproduces Groww's capital-gains reports). Own currency, fees excluded. */
@@ -155,7 +195,7 @@ export function buildPortfolio({ assets, transactions, dividends, prices, fx, to
 
     out.push({
       id: a.id, name: a.name, class: a.class, account: a.account, currency: a.currency,
-      price: { value: priceNow, status: pr?.status || 'NONE', source: pr?.source || null, asOf: pr?.asOf || null, message: pr?.message || null,
+      price: { value: priceNow, status: pr?.status || 'NONE', source: pr?.source || null, asOf: pr?.asOf || null, message: pr?.message || null, eod: !!pr?.eod, approx: !!pr?.approx, attempts: Array.isArray(pr?.attempts) ? pr.attempts : [], checkedAt: pr?.attemptsAt || null,
                prevClose: nn(prev?.price), dayChangePct: priceNow != null && prev?.price ? priceNow / prev.price - 1 : null },
       quantity: qty, avgCost: qty > EPS ? costOpenN / qty : null,
       paid: { native: paidN, inr: paidI }, received: { native: recvN, inr: recvI }, dividends: { native: divN, inr: divI }, fees: feesN,
@@ -205,7 +245,23 @@ export function buildPortfolio({ assets, transactions, dividends, prices, fx, to
   for (const x of out) if (x.value.inr != null && x.value.inr > 0) classes[x.class] = (classes[x.class] || 0) + x.value.inr;
   const allocation = Object.entries(classes).map(([c, v]) => ({ class: c, valueInr: v, pct: total.valueInr > 0 ? v / total.valueInr : 0 })).sort((a, b) => b.valueInr - a.valueInr);
 
-  const history = buildHistory({ out, byAsset, fxAt, today, intr, prices });
+  const { raw, ...history } = buildHistory({ out, byAsset, fxAt, today, intr, prices });
+  // ---- time-weighted return for 24h / month / year. The old ratio (profit / starting value + purchases) is kept as simplePct.
+  for (const x of out) {
+    for (const k of ['d1', 'm', 'y']) {
+      const p = x.periods[k];
+      p.simplePct = p.pct;
+      p.pct = p.ok ? twr(raw.dates, [{ rows: raw.perAsset[x.id], from: p.refDate }], today) : null;
+    }
+  }
+  for (const k of ['d1', 'm', 'y']) {
+    const tp = total.periods[k];
+    tp.simplePct = tp.pct;
+    if (k === 'd1') continue;   // 24 hours is one period (each asset from its own last close, e.g. Friday), and for one period
+                                // profit / (start value + money added) already IS the time-weighted return - nothing to chain
+    const ref = k === 'm' ? lastDayOfPrevMonth(today) : lastDayOfPrevYear(today);
+    tp.pct = tp.complete ? twr(raw.dates, out.map((x) => ({ rows: raw.perAsset[x.id], from: ref })), today, [{ cum: raw.interestMoney, from: ref }]) : null;
+  }
   out.forEach((x) => delete x._xf);
   return { assets: out, total, allocation, history, warnings };
 }
@@ -213,7 +269,7 @@ export function buildPortfolio({ assets, transactions, dividends, prices, fx, to
 /** Daily value and "money in" (paid - received - income) in rupees, so value - money in = profit. */
 function buildHistory({ out, byAsset, fxAt, today, intr, prices }) {
   const firsts = out.map((x) => x.firstDate).filter(Boolean).sort();
-  if (!firsts.length) return { points: [], perAsset: {}, partial: false, missing: [] };
+  if (!firsts.length) return { points: [], perAsset: {}, partial: false, missing: [], raw: { dates: [], perAsset: {}, interestMoney: [] } };
   const dates = [];
   for (let d = firsts[0]; d <= today; d = addDays(d, 1)) dates.push(d);
   const missing = new Set(), perAsset = {};
@@ -244,13 +300,15 @@ function buildHistory({ out, byAsset, fxAt, today, intr, prices }) {
   const ints = [...intr].sort((p, q) => cmp(p.date, q.date));
   let im = 0, ii = 0;
   const r2 = (n) => Math.round(n * 100) / 100;
+  const interestMoney = [];
   const points = dates.map((d, k) => {
     while (ii < ints.length && ints[ii].date <= d) im -= ints[ii++].i ?? 0;
+    interestMoney.push(im);
     let v = 0, m = im;
     for (const id in perAsset) { const [val, money] = perAsset[id][k]; if (val != null) v += val; m += money; }
     return { d, v: r2(v), m: r2(m) };
   });
   const per = {};
   for (const id in perAsset) per[id] = perAsset[id].map(([v, m], k) => ({ d: dates[k], v: v == null ? null : r2(v), m: r2(m) }));
-  return { points, perAsset: per, partial: missing.size > 0, missing: [...missing] };
+  return { points, perAsset: per, partial: missing.size > 0, missing: [...missing], raw: { dates, perAsset, interestMoney } };
 }

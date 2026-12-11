@@ -14,7 +14,7 @@ export const H2 = ({ children, right }) => (
 /** Pill button / chip, like the buttons on the reference site. */
 export const Pill = ({ active, onClick, children, className = '', ...p }) => (
   <button type="button" onClick={onClick} aria-pressed={active}
-    className={`px-3.5 min-h-9 rounded-full border text-sm transition-colors whitespace-nowrap ${active
+    className={`px-3.5 min-h-9 pointer-coarse:min-h-10 rounded-full border text-sm transition-colors whitespace-nowrap ${active
       ? 'bg-gray-900 text-white border-gray-900 dark:bg-white dark:text-black dark:border-white'
       : 'border-gray-300 text-gray-700 hover:bg-gray-50 dark:border-gray-700 dark:text-gray-200 dark:hover:bg-gray-900'} ${className}`} {...p}>{children}</button>
 );
@@ -38,7 +38,28 @@ export function Delta({ value, percent, size = 'md', why, digits }) {
     </span>
   );
 }
-export const DeltaPct = ({ value }) => <span className={`num ${toneClass[tone(value)]}`}>{pct(value)}</span>;
+export const DeltaPct = ({ value, hint }) => <span className={`num ${toneClass[tone(value)]}`} title={hint}>{pct(value)}</span>;
+
+/** Which sources were tried for a price and what each one said. Tap to open; it is how you see why a price is end-of-day, approximate or missing without a computer. */
+export function Sources({ attempts, checkedAt }) {
+  const tried = (attempts || []).filter((a) => !a.skipped);
+  if (!tried.length) return null;
+  const answered = tried.filter((a) => a.ok).length;
+  return (
+    <details className="group mt-1 text-xs text-gray-500 dark:text-gray-400">
+      <summary className="cursor-pointer select-none min-h-10 flex items-center gap-1.5 w-fit text-gray-600 dark:text-gray-300">Sources tried · {answered} of {tried.length} answered<span aria-hidden className="transition-transform group-open:rotate-90">›</span></summary>
+      <ul className="mb-2 space-y-1.5">
+        {attempts.map((a, i) => (
+          <li key={i} className="flex gap-2">
+            <span className={`w-4 shrink-0 text-center ${a.skipped ? '' : a.ok ? 'text-[#248a3d] dark:text-[#30d158]' : 'text-[#d70015] dark:text-[#ff453a]'}`} aria-hidden>{a.skipped ? '–' : a.ok ? '✓' : '✕'}</span>
+            <span className="min-w-0 break-words"><span className="sr-only">{a.skipped ? 'skipped: ' : a.ok ? 'answered: ' : 'failed: '}</span><b className="font-medium text-gray-700 dark:text-gray-300">{a.source}</b>{a.skipped ? ` – ${a.skipped}` : a.ok ? (a.used ? '' : ' – answered, not needed') : ` – ${a.error}`}</span>
+          </li>
+        ))}
+      </ul>
+      {checkedAt && <div className="mb-2 text-gray-400 dark:text-gray-500">Last asked {new Date(checkedAt).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' })}. Skipped sources need a free key: see .env.example.</div>}
+    </details>
+  );
+}
 
 export const Icon = {
   refresh: (p) => <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" {...p}><path d="M21 12a9 9 0 1 1-2.64-6.36" /><path d="M21 3v6h-6" /></svg>,

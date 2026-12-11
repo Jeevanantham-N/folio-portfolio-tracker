@@ -1,8 +1,8 @@
-import { Card, H2, Tag } from '../ui.jsx';
-import { ago, dateFmt, price, qty, timeFmt } from '../lib.js';
+import { Card, H2, Sources, Tag } from '../ui.jsx';
+import { ago, dateFmt, price, priceState, qty, timeFmt } from '../lib.js';
 
 const kindOf = { LIVE: 'good', DEMO: 'warn', CACHED: 'warn', NONE: 'bad' };
-const word = { LIVE: 'Live', DEMO: 'Demo', CACHED: 'Saved', NONE: 'No price' };
+const word = { LIVE: 'Live', DEMO: 'Demo', CACHED: 'Saved', NONE: 'No price' };     // for the USD/INR row (a rate has no end-of-day or approx. wording)
 
 export default function Status({ data }) {
   const open = data.notes.filter((n) => n.status === 'Open'), info = data.notes.filter((n) => n.status !== 'Open');
@@ -29,17 +29,19 @@ export default function Status({ data }) {
                 <div className="font-medium">{a.id}</div>
                 <div className="text-xs text-gray-500 dark:text-gray-400">{a.price.source || 'no source worked'}{a.price.asOf ? ` · as of ${a.price.asOf.length === 10 ? dateFmt(a.price.asOf) : timeFmt(a.price.asOf)}` : ''}</div>
                 {a.price.message && <div className="mt-0.5 text-xs text-amber-700 dark:text-amber-300 break-words">{a.price.message}</div>}
+                <Sources attempts={a.price.attempts} checkedAt={a.price.checkedAt} />
               </div>
-              <div className="text-right shrink-0"><div className="num text-sm">{price(a.price.value, a.currency)}</div><Tag kind={kindOf[a.price.status]}>{word[a.price.status]}</Tag></div>
+              <div className="text-right shrink-0"><div className="num text-sm">{price(a.price.value, a.currency)}</div><Tag kind={priceState(a.price).kind}>{priceState(a.price).label}</Tag></div>
             </li>
           ))}
           <li className="py-3 flex items-start justify-between gap-3">
-            <div><div className="font-medium">USD → INR</div><div className="text-xs text-gray-500 dark:text-gray-400">{data.fx.source || 'no source worked'}{data.fx.asOf ? ` · as of ${data.fx.asOf.length === 10 ? dateFmt(data.fx.asOf) : timeFmt(data.fx.asOf)}` : ''}</div>
-              {data.fx.message && <div className="mt-0.5 text-xs text-amber-700 dark:text-amber-300 break-words">{data.fx.message}</div>}</div>
+            <div className="min-w-0"><div className="font-medium">USD → INR</div><div className="text-xs text-gray-500 dark:text-gray-400">{data.fx.source || 'no source worked'}{data.fx.asOf ? ` · as of ${data.fx.asOf.length === 10 ? dateFmt(data.fx.asOf) : timeFmt(data.fx.asOf)}` : ''}</div>
+              {data.fx.message && <div className="mt-0.5 text-xs text-amber-700 dark:text-amber-300 break-words">{data.fx.message}</div>}
+              <Sources attempts={data.fx.attempts} checkedAt={data.fx.checkedAt} /></div>
             <div className="text-right"><div className="num text-sm">{data.fx.current != null ? data.fx.current.toFixed(4) : '—'}</div><Tag kind={kindOf[data.fx.status] || 'neutral'}>{word[data.fx.status] || '—'}</Tag></div>
           </li>
         </ul>
-        <p className="mt-3 text-xs text-gray-500 dark:text-gray-400">Live = fetched just now. Saved = the source could not be reached, so the last good price is shown with its age. No price = nothing is shown instead of a guess.</p>
+        <p className="mt-3 text-xs text-gray-500 dark:text-gray-400">Live = fetched just now. End of day = yesterday's or today's closing price because no live source answered. Approx. = a fund's official NAV used in place of its exchange price. Saved = the source could not be reached, so the last good price is shown with its age. No price = nothing is shown instead of a guess. Tap “Sources tried” under a price to see what each source answered.</p>
       </Card>
 
       <Card className="p-4 md:p-6">
