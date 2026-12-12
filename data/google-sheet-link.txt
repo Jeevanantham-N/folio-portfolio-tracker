@@ -3,3 +3,4 @@
 # 3. Copy the address from the browser's address bar. It looks like:
 #      https://docs.google.com/spreadsheets/d/1AbCdEfGhIjKlMnOpQrStUvWxYz.../edit
 # Leave it empty and the website simply reads the backup file (data/My_Investments.xlsx), like before.
+https://docs.google.com/spreadsheets/d/1r-OMukKEevBaUN8marIr_JuY-Bo2_BoQYpwo4KeNc6g/edit?usp=sharing
