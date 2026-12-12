@@ -1,3 +1,13 @@
-node_modules
-web/dist
-.cache
+# things that are generated or private - never commit these
+node_modules/
+web/dist/
+netlify/lib/
+.netlify/
+.cache/
+.env
+.env.*
+!.env.example
+*.log
+.DS_Store
+Thumbs.db
+~$*

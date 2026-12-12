@@ -4,14 +4,19 @@ import { Icon, ThemeCtx, Tag } from './ui.jsx';
 import { ago, priceState, usePortfolio, useTheme } from './lib.js';
 import Overview from './pages/Overview.jsx';
 import Asset from './pages/Asset.jsx';
+import Categories from './pages/Categories.jsx';
+import DataNotice, { dataProblem } from './DataNotice.jsx';
+import { LockScreen, SetupScreen } from './Lock.jsx';
 import Transactions from './pages/Transactions.jsx';
 import Status from './pages/Status.jsx';
 
-const TABS = [['/', 'Overview', Icon.home], ['/transactions', 'Transactions', Icon.list], ['/status', 'Status', Icon.shield]];
+const TABS = [['/', 'Overview', Icon.home], ['/categories', 'Categories', Icon.pie], ['/transactions', 'Transactions', Icon.list], ['/status', 'Status', Icon.shield]];
 
 function health(data) {
   if (!data) return null;
   if (data.mode === 'demo') return { kind: 'warn', text: 'Demo data – prices are made up' };
+  const dp = dataProblem(data);
+  if (dp) return { kind: dp.kind, text: dp.short };                       // where the numbers come from matters more than how fresh the prices are
   const st = [...data.assets.map((a) => a.price.status), data.assets.some((a) => a.currency === 'USD') ? data.fx.status : 'LIVE'];
   const bad = data.issues.some((i) => i.level === 'error');
   if (data.assets.every((a) => a.price.status === 'NONE')) return { kind: 'bad', text: 'No prices could be fetched' };
@@ -27,11 +32,13 @@ const dot = { good: 'bg-[#30d158]', warn: 'bg-[#ff9f0a]', bad: 'bg-[#ff453a]' };
 function Scroll() { const { pathname } = useLocation(); useEffect(() => { window.scrollTo(0, 0); }, [pathname]); return null; }
 
 export default function App() {
-  const { data, error, loading, refreshing, reload } = usePortfolio();
+  const { data, error, loading, refreshing, reload, gate, setup, ended, signedOut, signedIn, signOut } = usePortfolio();
   const [dark, toggle] = useTheme();
   const h = health(data);
   const [slow, setSlow] = useState(false);       // the first load can take a while when a price source is slow: say so instead of looking stuck
   useEffect(() => { if (!loading) { setSlow(false); return undefined; } const t = setTimeout(() => setSlow(true), 8000); return () => clearTimeout(t); }, [loading]);
+  if (gate === 'setup') return <ThemeCtx.Provider value={dark}><SetupScreen setup={setup} onRecheck={signedIn} /></ThemeCtx.Provider>;
+  if (gate === 'locked') return <ThemeCtx.Provider value={dark}><LockScreen ended={ended} signedOut={signedOut} onSignedIn={signedIn} /></ThemeCtx.Provider>;
   const btn = 'inline-flex items-center justify-center shrink-0 w-10 h-10 rounded-full border border-gray-300 text-gray-700 hover:bg-gray-50 dark:border-gray-700 dark:text-gray-200 dark:hover:bg-gray-900';
   return (
     <ThemeCtx.Provider value={dark}>
@@ -57,21 +64,23 @@ export default function App() {
         </header>
 
         <main className="max-w-6xl mx-auto px-4 md:px-8 pt-5 md:pt-8">
+          {data && <DataNotice data={data} />}
           {error && <div role="alert" className="mb-4 rounded-2xl border px-4 py-3 text-sm bg-amber-50 border-amber-200 text-amber-900 dark:bg-amber-950/40 dark:border-amber-900 dark:text-amber-200">{error}{data ? ' Showing the last data received.' : ''}</div>}
           {loading && !data && <div className="py-24 text-center text-gray-500 dark:text-gray-400" role="status">Loading your portfolio…{slow && <p className="mt-3 px-6 text-sm">This is taking longer than usual. A price source may be slow. It will appear as soon as the server has an answer.</p>}</div>}
           {data && (
             <Routes>
               <Route path="/" element={<Overview data={data} />} />
+              <Route path="/categories" element={<Categories data={data} />} />
               <Route path="/asset/:id" element={<Asset data={data} />} />
               <Route path="/transactions" element={<Transactions data={data} />} />
-              <Route path="/status" element={<Status data={data} />} />
+              <Route path="/status" element={<Status data={data} onSignOut={signOut} />} />
               <Route path="*" element={<Overview data={data} />} />
             </Routes>
           )}
         </main>
 
         <nav className="md:hidden fixed bottom-0 inset-x-0 z-40 bg-white/85 border-t border-gray-200 dark:bg-black/85 dark:border-gray-800 backdrop-blur-md safe-b safe-x" aria-label="Main">
-          <div className="grid grid-cols-3">
+          <div className="grid grid-cols-4">
             {TABS.map(([to, label, I]) => (
               <NavLink key={to} to={to} end={to === '/'} className={({ isActive }) => `flex flex-col items-center gap-0.5 py-2 min-h-14 text-[11px] font-medium ${isActive ? 'text-[#0071e3] dark:text-[#0a84ff]' : 'text-gray-500 dark:text-gray-400'}`}><I />{label}</NavLink>
             ))}

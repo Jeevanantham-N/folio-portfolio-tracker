@@ -1,14 +1,53 @@
-Extract the CONTENTS of this folder over your project (the paths match), then run:   npm test   and   npm run check   and   npm run build
+My Investments - complete project (12 Dec 2026)
+Built on the files you uploaded (your v4 state). Everything you asked for since then is rebuilt in here, because the three earlier overlay zips could not be kept.
 
-NEW FILES (price sources):  server/env.js  server/http.js  server/sources.js  server/test/prices.test.js  server/test/outage.test.js  .env.example
-CHANGED - server:           engine.js (time-weighted returns + price flags)  providers.js  prices.js  check.js  index.js (sources list for the USD/INR row)
-CHANGED - website:          web/src/App.jsx  lib.js  ui.jsx  index.css  pages/Overview.jsx  Asset.jsx  Status.jsx  Transactions.jsx
-CHANGED - other:            README.md  data/My_Investments.xlsx (Guide text only)  server/test/engine.test.js  server/test/providers.test.js
-NOT TOUCHED:                package.json  data.js  demo.js  web/index.html  vite.config.js  main.jsx  Chart.jsx
-REMOVED:                    Stooq (needs a captcha key since March 2026; shuts down 1 Jan 2027)
+WHAT YOU ASKED FOR, AND WHERE IT IS
+ 1. Overview unchanged                         web/src/pages/Overview.jsx (only a small "By category" link was added)
+ 2. Page with each category's 24h/month/year/overall    web/src/pages/Categories.jsx, server/engine.js (groupTotals, categories)
+ 3. Clean and simple, not overloaded           one card per category; the same look as the Overview tiles
+ 4. Same formulas                              the portfolio total and every category are worked out by the SAME function
+ 5. Tested, negative cases too                 see TEST-REPORT.md
+ 6. Deploy to Netlify from GitHub              netlify.toml, netlify/ (functions + build step), NETLIFY.md
+ 7. Free access code, asked once per device    netlify/shared/auth.mjs, login/logout/portfolio functions, web/src/Lock.jsx
+ 8. Excel updates                              replaced by 9: the Google Sheet is read live, nothing to upload or deploy
+ 9. Google Sheet instead of Excel              server/sheet.js, server/source.js, server/google-sheet-link.js, GOOGLE-SHEET.md
+10. One backup of the sheet in the folder      data/My_Investments.xlsx + .github/workflows/backup-sheet.yml, server/backup.js, scripts/backup-sheet.mjs
 
-Add these two lines to your .gitignore so keys and saved prices never reach GitHub:
-.env
-.cache/
+NEW FILES
+  NETLIFY.md  GOOGLE-SHEET.md  .gitignore  .env.example (all keys, with the new ones)
+  data/google-sheet-link.txt            PUT YOUR GOOGLE SHEET LINK HERE (on a line of its own)
+  .github/workflows/backup-sheet.yml    the daily backup job
+  netlify.toml  netlify/embed-workbook.mjs  netlify/shared/auth.mjs  netlify/functions/{portfolio,login,logout}.mjs
+  scripts/backup-sheet.mjs  server/{sheet,source,backup,google-sheet-link}.js
+  web/src/Lock.jsx  web/src/DataNotice.jsx  web/src/pages/Categories.jsx
+  server/test/{categories,sheet,backup,auth,netlify}.test.js  server/test/helpers.js  server/test/fixtures/My_Investments.xlsx
 
-TEST-REPORT.md says what was tested and what could not be.  changes-vs-your-original.patch shows every edit line by line.
+CHANGED FILES (small edits; changes-vs-your-original.patch shows every line)
+  server/engine.js          the total calculation moved into one shared function (groupTotals / applyTwr); each category uses it too.
+                            The Overview numbers are identical to before (checked on 420 portfolios when this was first built).
+  server/data.js            can read from downloaded bytes; header names matched ignoring capitals/spaces; missing tab or column reported
+                            (not guessed); impossible dates and month-first dates refused (never guessed); dd-Mon-yyyy and "7 March 2025" accepted.
+  server/index.js           reads the sheet through server/source.js (backup file = fallback); sends `categories` and `dataSource` to the page.
+  web/src/App.jsx           4 tabs, the lock screen, a notice when the numbers are not from the live sheet.
+  web/src/lib.js            sign-in handling; the hosted copy refreshes every 5 minutes (your own computer: every minute); clearer error messages;
+                            the gain-green in light mode darkened by 1-4 of 255 so small text passes the 4.5:1 contrast minimum.
+  web/src/ui.jsx            two icons (pie, lock) and the same green fix.
+  web/src/pages/Status.jsx  "Your data" card (sheet or backup, compared with the backup) and "Sign out of this device".
+  web/src/pages/Transactions.jsx, Overview.jsx   one sentence and one link.
+  server/test/engine.test.js, outage.test.js     ONE line each: the real-data tests read the frozen copy server/test/fixtures/My_Investments.xlsx,
+                            so refreshing the backup in data/ can never break `npm test`.
+  package.json              two new commands: npm run backup, npm run check:sheet. Nothing else; package-lock.json is untouched.
+  README.md                 rewritten sections; the Git merge-conflict leftovers (<<<<<<< HEAD ... >>>>>>>) are gone.
+
+NOT TOUCHED
+  server/{check,demo,env,http,prices,providers,sources}.js, web/src/Chart.jsx, main.jsx, pages/Asset.jsx, web/index.html, vite.config.js,
+  package-lock.json, data/My_Investments.xlsx, and the four test files engine / providers / prices / outage (except the one line above).
+
+FILES I HAD TO REBUILD FROM THEIR TEXT
+  web/src/App.jsx, lib.js, ui.jsx, index.css, Chart.jsx and main.jsx did not arrive as real files (only their text did). I rebuilt them
+  and checked the sizes: App.jsx, Chart.jsx and main.jsx match your copies to the byte; lib.js, ui.jsx and index.css differ by 1 to 4 bytes of
+  blank lines. Chart.jsx, main.jsx and index.css are the same in behaviour: keep your own copies of those three if you like.
+
+BEFORE YOU PUSH TO GITHUB (details in NETLIFY.md)
+  1. Make the repository PRIVATE.  2. Put your sheet link in data/google-sheet-link.txt.  3. Run: npm install, npm test (expect 148 passing), npm run build.
+  4. In Netlify add ACCESS_CODE (8+ characters).  5. In GitHub enable Actions (the backup job).

@@ -14,7 +14,7 @@ import { resetAmfiCache } from '../providers.js';
 
 process.env.PRICE_NO_DOTENV = '1';
 for (const k of ['TIINGO_API_KEY', 'TWELVEDATA_API_KEY', 'FINNHUB_API_KEY', 'COINGECKO_API_KEY', 'CRYPTOCOMPARE_API_KEY']) delete process.env[k];
-const FILE = path.join(path.dirname(fileURLToPath(import.meta.url)), '../../data/My_Investments.xlsx');
+const FILE = path.join(path.dirname(fileURLToPath(import.meta.url)), 'fixtures/My_Investments.xlsx');
 const TODAY = '2026-12-08', LAST = '2026-12-07', START = '2024-06-01';
 
 const ts = (iso, h = 0) => Math.floor(Date.parse(`${iso}T${String(h).padStart(2, '0')}:00:00Z`) / 1000);

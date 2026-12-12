@@ -9,7 +9,7 @@ import { buildPortfolio, fifo, xirr, twr, makeLookup, addDays } from '../engine.
 import { loadWorkbook } from '../data.js';
 
 const near = (a, b, tol = 0.011, msg = '') => assert.ok(Math.abs(a - b) <= tol, `${msg} expected ${b}, got ${a}`);
-const FILE = path.join(path.dirname(fileURLToPath(import.meta.url)), '../../data/My_Investments.xlsx');
+const FILE = path.join(path.dirname(fileURLToPath(import.meta.url)), 'fixtures/My_Investments.xlsx');
 
 // ------------------------------------------------------------------ hand-checkable cases
 const X = { id: 'X', name: 'X', class: 'Test', account: 'T', currency: 'INR' };

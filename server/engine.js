@@ -7,6 +7,9 @@
 //   return % (24h / month / year) = TIME-WEIGHTED return (TWR): daily returns chained together, so money you add or take out
 //                        does not change it. Day return = (value today + money out) / (value yesterday + money in).
 //   return % (overall)   = profit / money paid (a simple ratio, NOT annualised). The annualised overall rate is the XIRR.
+//   categories           = the same figures for each asset class (US stocks, Indian stocks, gold & silver, mutual funds, crypto), worked out by the
+//                          SAME function as the portfolio total (groupTotals). The only difference: cash interest belongs to no category, so the
+//                          categories add up to the total minus interest.
 // Nothing is guessed: if a price is missing, the affected number is null and the totals say which assets are left out.
 
 const DAY = 86400000;
@@ -104,6 +107,52 @@ export function fifo(txns) {
   }
   const open = lots.filter((l) => l.left > EPS).map((l) => ({ date: l.date, qty: l.left, unit: l.unit, cost: l.left * l.unit }));
   return { open, realised, problems };
+}
+
+/** The order the categories are shown in. Any other class in your Assets tab follows these, A to Z. */
+export const CATEGORY_ORDER = ['US Stocks & ETFs', 'Indian Stocks & ETFs', 'Gold & Silver', 'Mutual Funds', 'Crypto'];
+const rankOf = (c) => { const i = CATEGORY_ORDER.indexOf(c); return i < 0 ? CATEGORY_ORDER.length : i; };
+/** The day a period starts after: the end of yesterday / last month / last year. */
+const periodRef = (k, today) => (k === 'm' ? lastDayOfPrevMonth(today) : k === 'y' ? lastDayOfPrevYear(today) : addDays(today, -1));
+
+/**
+ * One group of assets summed up - the whole portfolio, or one category. The portfolio total and every category go through this
+ * same function, so they can never be worked out differently. Assets with no price are left out and listed, never guessed.
+ * `intr` = cash interest to include: the whole portfolio passes it, a category passes [] (cash interest belongs to no category).
+ */
+function groupTotals(group, intr, today) {
+  const have = group.filter((x) => x.profit.inr != null);
+  const left = group.filter((x) => x.profit.inr == null).map((x) => x.id);
+  const interestInr = sum(intr, (d) => d.i ?? 0);
+  const t = {
+    valueInr: sum(group.filter((x) => x.value.inr != null), (x) => x.value.inr),
+    paidInr: sum(have, (x) => x.paid.inr), receivedInr: sum(have, (x) => x.received.inr), dividendsInr: sum(have, (x) => x.dividends.inr),
+    interestInr, profitInr: sum(have, (x) => x.profit.inr) + interestInr, missing: left, complete: left.length === 0,
+  };
+  t.pct = t.paidInr > 0 ? t.profitInr / t.paidInr : null;
+  t.periods = {};
+  for (const k of ['d1', 'm', 'y']) {
+    const ps = group.map((x) => x.periods[k]);
+    const okPs = ps.filter((p) => p.ok);
+    const ref = periodRef(k, today);
+    const profit = sum(okPs, (p) => p.profitI) + sum(intr.filter((d) => d.date > ref), (d) => d.i ?? 0);
+    const base = sum(okPs, (p) => p.baseI ?? 0);
+    const allOk = okPs.length === ps.length;
+    t.periods[k] = { profitInr: profit, pct: allOk && base > EPS ? profit / base : null, complete: allOk, missing: group.filter((x, i) => !ps[i].ok).map((x) => x.id) };
+  }
+  return t;
+}
+
+/** Month and year percentages are time-weighted (see twr). 24 hours is one period, so its ratio already is the time-weighted return. */
+function applyTwr(t, group, raw, today, interestCum) {
+  for (const k of ['d1', 'm', 'y']) {
+    const tp = t.periods[k];
+    tp.simplePct = tp.pct;
+    if (k === 'd1') continue;   // 24 hours is one period (each asset from its own last close, e.g. Friday), and for one period
+                                // profit / (start value + money added) already IS the time-weighted return - nothing to chain
+    const ref = periodRef(k, today);
+    tp.pct = tp.complete ? twr(raw.dates, group.map((x) => ({ rows: raw.perAsset[x.id], from: ref })), today, interestCum ? [{ cum: interestCum, from: ref }] : []) : null;
+  }
 }
 
 export function buildPortfolio({ assets, transactions, dividends, prices, fx, today }) {
@@ -215,30 +264,12 @@ export function buildPortfolio({ assets, transactions, dividends, prices, fx, to
     const n = d.amount - d.tax, f = d.currency === 'USD' ? fxAt(d.date) : 1;
     return { date: d.date, i: f == null ? null : n * f };
   });
-  const interestInr = sum(intr, (d) => d.i ?? 0);
 
-  // ---- portfolio totals (INR). Assets with no price are left out and listed, never guessed.
-  const have = out.filter((x) => x.profit.inr != null);
-  const left = out.filter((x) => x.profit.inr == null).map((x) => x.id);
-  const total = {
-    valueInr: sum(out.filter((x) => x.value.inr != null), (x) => x.value.inr),
-    paidInr: sum(have, (x) => x.paid.inr), receivedInr: sum(have, (x) => x.received.inr), dividendsInr: sum(have, (x) => x.dividends.inr),
-    interestInr, profitInr: sum(have, (x) => x.profit.inr) + interestInr, missing: left, complete: left.length === 0,
-  };
-  total.pct = total.paidInr > 0 ? total.profitInr / total.paidInr : null;
-  total.periods = {};
-  for (const k of ['d1', 'm', 'y']) {
-    const ps = out.map((x) => x.periods[k]);
-    const okPs = ps.filter((p) => p.ok);
-    const ref = k === 'm' ? lastDayOfPrevMonth(today) : k === 'y' ? lastDayOfPrevYear(today) : addDays(today, -1);
-    const profit = sum(okPs, (p) => p.profitI) + sum(intr.filter((d) => d.date > ref), (d) => d.i ?? 0);
-    const base = sum(okPs, (p) => p.baseI ?? 0);
-    const allOk = okPs.length === ps.length;
-    total.periods[k] = { profitInr: profit, pct: allOk && base > EPS ? profit / base : null, complete: allOk, missing: out.filter((x, i) => !ps[i].ok).map((x) => x.id) };
-  }
+  // ---- portfolio total (INR): every asset plus cash interest. Assets with no price are left out and listed, never guessed.
+  const total = groupTotals(out, intr, today);
   const firstEver = out.map((x) => x.firstDate).filter(Boolean).sort()[0];
   const xfAll = [...out.flatMap((x) => x._xf), ...intr.filter((d) => d.i).map((d) => ({ date: d.date, amount: d.i }))];
-  total.xirr = { rate: left.length ? null : xirr(xfAll), shortHistory: firstEver ? daysBetween(firstEver, today) < 365 : true };
+  total.xirr = { rate: total.missing.length ? null : xirr(xfAll), shortHistory: firstEver ? daysBetween(firstEver, today) < 365 : true };
 
   // ---- allocation by class
   const classes = {};
@@ -254,16 +285,16 @@ export function buildPortfolio({ assets, transactions, dividends, prices, fx, to
       p.pct = p.ok ? twr(raw.dates, [{ rows: raw.perAsset[x.id], from: p.refDate }], today) : null;
     }
   }
-  for (const k of ['d1', 'm', 'y']) {
-    const tp = total.periods[k];
-    tp.simplePct = tp.pct;
-    if (k === 'd1') continue;   // 24 hours is one period (each asset from its own last close, e.g. Friday), and for one period
-                                // profit / (start value + money added) already IS the time-weighted return - nothing to chain
-    const ref = k === 'm' ? lastDayOfPrevMonth(today) : lastDayOfPrevYear(today);
-    tp.pct = tp.complete ? twr(raw.dates, out.map((x) => ({ rows: raw.perAsset[x.id], from: ref })), today, [{ cum: raw.interestMoney, from: ref }]) : null;
-  }
+  applyTwr(total, out, raw, today, raw.interestMoney);
+
+  // ---- one summary per category (asset class), by exactly the same rules as the total. Cash interest is in no category.
+  const categories = [...new Set(out.map((x) => x.class))].sort((p, q) => rankOf(p) - rankOf(q) || cmp(p, q)).map((c) => {
+    const group = out.filter((x) => x.class === c), t = groupTotals(group, [], today);
+    applyTwr(t, group, raw, today, null);
+    return { class: c, assets: group.map((x) => x.id), holdings: group.filter((x) => x.quantity > EPS).length, share: total.valueInr > 0 ? t.valueInr / total.valueInr : null, ...t };
+  });
   out.forEach((x) => delete x._xf);
-  return { assets: out, total, allocation, history, warnings };
+  return { assets: out, total, categories, allocation, history, warnings };
 }
 
 /** Daily value and "money in" (paid - received - income) in rupees, so value - money in = profit. */

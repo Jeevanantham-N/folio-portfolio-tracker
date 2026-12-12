@@ -57,14 +57,18 @@ export function priceState(p) {
   return { key: 'live', label: 'Live', long: 'Live', kind: 'good', short: null };
 }
 export const tone = (n) => (!ok(n) || Math.abs(n) < 0.005 ? 'flat' : n > 0 ? 'up' : 'down');
-export const toneClass = { up: 'text-[#248a3d] dark:text-[#30d158]', down: 'text-[#d70015] dark:text-[#ff453a]', flat: 'text-gray-500 dark:text-gray-400' };
+export const toneClass = { up: 'text-[#238639] dark:text-[#30d158]', down: 'text-[#d70015] dark:text-[#ff453a]', flat: 'text-gray-500 dark:text-gray-400' };
 
 // ------------------------------------------------------------------ loading the portfolio
+// Behind the access code (the hosted copy) the page asks again every 5 minutes, not every minute; your own computer: every minute.
+const HOSTED_EVERY = 300000;
 export function usePortfolio(everyMs = 60000) {
-  const [state, setState] = useState({ data: null, error: null, loading: true, refreshing: false });
-  const busy = useRef(false);
+  const [state, setState] = useState({ data: null, error: null, loading: true, refreshing: false, gate: null, setup: null, ended: false, signedOut: false });
+  const busy = useRef(false), last = useRef(0), now = useRef(state);
+  now.current = state;
+  /** Returns true when the portfolio was loaded. */
   const load = useCallback(async (force = false) => {
-    if (busy.current) return;
+    if (busy.current) return false;
     busy.current = true;
     setState((s) => ({ ...s, refreshing: !s.loading }));
     const ctl = new AbortController(), timer = setTimeout(() => ctl.abort(), 90000);       // never wait for ever (weak mobile signal)
@@ -72,26 +76,39 @@ export function usePortfolio(everyMs = 60000) {
       const r = await fetch('/api/portfolio' + (force ? '?force=1' : ''), { cache: 'no-store', signal: ctl.signal });
       let j = null;
       try { j = await r.json(); } catch { /* not JSON: for example an error page from a proxy or a Wi-Fi login page */ }
-      if (!r.ok) throw new Error(j?.error || (r.status >= 502 && r.status <= 504 ? `The server is not answering (error ${r.status}). Is it running?` : `Server answered ${r.status}`));
-      if (!j || !Array.isArray(j.assets)) throw new Error('The server sent something unexpected. Try the refresh button again.');
-      setState({ data: j, error: null, loading: false, refreshing: false });
+      last.current = Date.now();
+      if (r.status === 401 && j?.locked) { setState((s) => ({ ...s, data: null, error: null, loading: false, refreshing: false, gate: 'locked', setup: null, ended: !!s.data || s.ended })); return false; }
+      if (r.status === 503 && j?.setup) { setState((s) => ({ ...s, data: null, error: null, loading: false, refreshing: false, gate: 'setup', setup: { reason: j.reason, message: j.error }, ended: false })); return false; }
+      if (!r.ok) throw new Error(j?.error || (r.status >= 502 && r.status <= 504 ? `The server is not answering (error ${r.status}). Is it running?` : r.status === 404 ? 'The data service was not found (error 404). The website is reachable, but its server part is not.' : `Server answered ${r.status}`));
+      if (!j || !Array.isArray(j.assets)) throw new Error(j === null ? 'The address answered with a web page instead of your data. The website is reachable, but its server part is not (or a login page is in the way).' : 'The server sent something unexpected. Try the refresh button again.');
+      setState({ data: j, error: null, loading: false, refreshing: false, gate: null, setup: null, ended: false, signedOut: false });
+      return true;
     } catch (e) {
       // fetch() reports "no connection" as a TypeError whose wording differs by browser (Chrome "Failed to fetch", Safari "Load failed", Firefox "NetworkError...")
       const msg = e.name === 'AbortError' ? 'The server took too long to answer. Press the refresh button to try again.'
         : e instanceof TypeError ? 'Cannot reach the portfolio server. Check your connection and that the server is running.' : e.message;
-      setState((s) => ({ data: s.data, error: msg, loading: false, refreshing: false }));
+      setState((s) => ({ ...s, error: msg, loading: false, refreshing: false }));
+      return false;
     } finally { clearTimeout(timer); busy.current = false; }
   }, []);
   useEffect(() => {
     load();
-    const t = setInterval(() => document.visibilityState === 'visible' && load(), everyMs);
-    const v = () => document.visibilityState === 'visible' && load();
+    const t = setInterval(() => {
+      const s = now.current;
+      if (document.visibilityState !== 'visible' || s.gate) return;
+      if (s.data?.protected && Date.now() - last.current < HOSTED_EVERY - 5000) return;     // hosted: once every 5 minutes
+      load();
+    }, everyMs);
+    const v = () => { if (document.visibilityState === 'visible' && !now.current.gate) load(); };      // a locked page does not ask the server again
     document.addEventListener('visibilitychange', v);
     return () => { clearInterval(t); document.removeEventListener('visibilitychange', v); };
   }, [load, everyMs]);
-  return { ...state, reload: () => load(true) };
+  const signOut = useCallback(async () => {
+    try { await fetch('/api/logout', { method: 'POST', cache: 'no-store' }); } catch { /* the cookie stays; the next request will say so */ }
+    setState((s) => ({ ...s, data: null, error: null, gate: 'locked', ended: false, signedOut: true }));
+  }, []);
+  return { ...state, reload: () => load(true), signedIn: () => load(false), signOut };
 }
-
 export function useTheme() {
   const [dark, setDark] = useState(() => document.documentElement.classList.contains('dark'));
   const toggle = () => {

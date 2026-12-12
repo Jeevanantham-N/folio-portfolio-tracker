@@ -1,8 +1,9 @@
-<<<<<<< HEAD
 # My Investments
 
-A website that reads **data/My_Investments.xlsx**, gets live prices from the internet, and shows how much you have earned:
-last 24 hours, this month, this year and overall. Covers Vested (US), Groww (stocks, ETFs, gold, silver, mutual funds) and ZebPay (crypto).
+A website that reads **your Google Sheet** (or, with no sheet linked, the file **data/My_Investments.xlsx**), gets live prices from the internet, and shows how much you have earned:
+last 24 hours, this month, this year and overall, for the whole portfolio and for each type of investment. Covers Vested (US), Groww (stocks, ETFs, gold, silver, mutual funds) and ZebPay (crypto).
+
+**Putting it on the internet (Netlify) and keeping it private with an access code: see NETLIFY.md. Using a Google Sheet, and how its backup works: see GOOGLE-SHEET.md.**
 
 ## Run it (needs Node.js 20 or newer)
 
@@ -21,11 +22,19 @@ Just want to look at the layout without internet? `npm run demo` shows **made-up
 
 ## Add a transaction
 
-Open `data/My_Investments.xlsx`, go to the **Transactions** tab, and type in the first empty row under the table:
-date, asset, type (BUY / SELL / COIN_FEE), quantity, amount, fee, account. Save. The website updates by itself (no restart).
-A new asset goes in the **Assets** tab first. See the **Guide** tab in the spreadsheet for details.
+**With a Google Sheet** (recommended): open your sheet, go to the **Transactions** tab and type in the first empty row under the table:
+date, asset, type (BUY / SELL / COIN_FEE), quantity, amount, fee, account. The website looks at the sheet about once a minute, so the change appears by itself. Gemini can do this for you: GOOGLE-SHEET.md has a short instruction to give it so it only adds rows.
 
-If a row is wrong (unknown asset, bad date, duplicate ref) the website skips it and tells you on the **Status** page. It is never counted twice.
+**Without a Google Sheet:** the same, in `data/My_Investments.xlsx`. Save, and the website updates by itself (no restart).
+
+A new asset goes in the **Assets** tab first. See the **Guide** tab for details. If a row is wrong (unknown asset, bad date, duplicate ref) the website skips it and tells you on the **Status** page. It is never counted twice.
+
+## The pages
+
+- **Overview**: total value and profit (last 24 hours, this month, this year, overall), a chart, the allocation and every holding.
+- **Categories**: the same four figures for each type of investment (US stocks & ETFs, Indian stocks & ETFs, gold & silver, mutual funds, crypto). Every category is worked out by the same code as the Overview total, so they always agree; the categories add up to the Overview total, except for cash interest, which belongs to no category (the page tells you the amount). If one price is missing only that category is marked *partial*.
+- **Transactions**: search and filter every transaction.
+- **Status**: where the numbers came from (your Google Sheet, or the backup, and why), prices and which sources answered, quantities against your statements, notes, and (on the website) *Sign out of this device*.
 
 ## How profit and returns are worked out
 
@@ -66,12 +75,10 @@ The last good price is saved in `.cache/`, so if every source is down you see th
 
 ## Settings (optional environment variables)
 
-`PORT` (3001) · `DATA_FILE` (data/My_Investments.xlsx) · `TZ_NAME` (Asia/Kolkata) · free API keys and `HTTP_USER_AGENT` go in a `.env` file (see `.env.example`; keep `.env` out of git) ·
+`PORT` (3001) · `DATA_FILE` (the backup, data/My_Investments.xlsx) · `TZ_NAME` (Asia/Kolkata) · `GOOGLE_SHEET_URL` (or a line in `data/google-sheet-link.txt`) · `ACCESS_CODE` (Netlify only) · free API keys and `HTTP_USER_AGENT` go in a `.env` file (see `.env.example`; keep `.env` out of git) ·
 `HOST` (127.0.0.1 = this computer only; set `0.0.0.0` to open it on your phone over Wi-Fi, but then anyone on that Wi-Fi can see it).
 
 ## For developers
 
-`npm run dev` (hot reload) · `npm test` (calculation + price-source tests) · code: `server/engine.js` (all the maths), `server/providers.js` (price sources), `web/src` (pages).
-=======
-# folio-portfolio-tracker
->>>>>>> 17d1e0a1c339fbd5483e8c51f4b6ae61101428fa
+`npm run dev` (hot reload) · `npm test` (calculations, price sources, Google Sheet reading, the access code and the Netlify setup) · `npm run check` (do the price sources answer?) · `npm run check:sheet` (can the Google Sheet be read, and what differs from the backup?) · `npm run backup` (copy the sheet into the backup file, only if safe).
+Code: `server/engine.js` (all the maths), `server/providers.js` + `server/sources.js` (price sources), `server/sheet.js` + `server/source.js` (Google Sheet), `netlify/` (the website's server part and the access code), `web/src` (pages).

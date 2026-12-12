@@ -59,7 +59,7 @@ export default function Overview({ data }) {
 
       <div className="grid grid-cols-1 lg:grid-cols-5 gap-5 md:gap-6">
         {allocation.length > 0 && <Card className="p-4 md:p-6 lg:col-span-2 self-start min-w-0">
-          <H2>Allocation</H2>
+          <H2 right={<Link to="/categories" className="inline-flex items-center min-h-10 text-sm text-[#0071e3] dark:text-[#0a84ff] hover:underline">By category ›</Link>}>Allocation</H2>
           <div className="flex h-3 rounded-full overflow-hidden bg-gray-100 dark:bg-gray-800" role="img" aria-label="Allocation by asset class">
             {allocation.map((a, i) => <div key={a.class} style={{ width: `${a.pct * 100}%`, background: PALETTE[i % PALETTE.length] }} title={`${a.class} ${pct(a.pct, { sign: false, digits: 1 })}`} />)}
           </div>

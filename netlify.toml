@@ -1,0 +1,49 @@
+# Netlify settings for the portfolio tracker. Explained in NETLIFY.md.
+# Netlify reads this file by itself, so there is nothing to type into the Netlify build settings screen.
+
+[build]
+  # 1) build the website (Vite -> web/dist)   2) pack the backup workbook and the sheet link into the function
+  command   = "npm run build && node netlify/embed-workbook.mjs"
+  publish   = "web/dist"
+  functions = "netlify/functions"
+
+[build.environment]
+  NODE_VERSION = "22"
+
+[functions]
+  node_bundler = "esbuild"
+  # the two packages the app already uses; kept as normal installed packages instead of being merged into the function file
+  external_node_modules = ["express", "xlsx"]
+
+# Rules are read top to bottom and the first match wins, so the three API rules come BEFORE the catch-all.
+[[redirects]]
+  from   = "/api/portfolio"
+  to     = "/.netlify/functions/portfolio"
+  status = 200
+  force  = true
+
+[[redirects]]
+  from   = "/api/login"
+  to     = "/.netlify/functions/login"
+  status = 200
+  force  = true
+
+[[redirects]]
+  from   = "/api/logout"
+  to     = "/.netlify/functions/logout"
+  status = 200
+  force  = true
+
+# Single-page app: /categories, /status, /asset/BTC ... must open (also after a reload or from a bookmark).
+[[redirects]]
+  from   = "/*"
+  to     = "/index.html"
+  status = 200
+
+# Asks search engines not to list a personal portfolio. The access code is what keeps people out.
+[[headers]]
+  for = "/*"
+  [headers.values]
+    X-Robots-Tag           = "noindex, nofollow"
+    Referrer-Policy        = "no-referrer"
+    X-Content-Type-Options = "nosniff"

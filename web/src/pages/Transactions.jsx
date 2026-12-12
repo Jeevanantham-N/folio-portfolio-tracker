@@ -48,7 +48,7 @@ export default function Transactions({ data }) {
       </ul>
       {rows.length === 0 && <p className="py-8 text-center text-sm text-gray-500 dark:text-gray-400">Nothing matches.</p>}
       {rows.length > limit && <div className="pt-4 text-center"><Pill onClick={() => setLimit(limit + 60)}>Show more</Pill></div>}
-      <p className="mt-4 text-xs text-gray-500 dark:text-gray-400">To add a transaction, add a row in the Transactions tab of My_Investments.xlsx. This page updates on its own.</p>
+      <p className="mt-4 text-xs text-gray-500 dark:text-gray-400">{data.dataSource?.linkSet ? 'To add a transaction, add a row in the Transactions tab of your Google Sheet.' : 'To add a transaction, add a row in the Transactions tab of My_Investments.xlsx.'} This page updates on its own.</p>
     </Card>
   );
 }

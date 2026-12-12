@@ -1,0 +1,56 @@
+# Keeps ONE backup of your Google Sheet in this repository (data/My_Investments.xlsx).
+#   - Runs every day by itself, and any time you press "Run workflow" in the Actions tab.
+#   - It only replaces the backup when the sheet is safe: if records have disappeared from the sheet (what an AI assistant deleting rows
+#     looks like) the backup is NOT changed and the run FAILS, so GitHub e-mails you. See GOOGLE-SHEET.md.
+#   - Most backup commits say [skip netlify], so they do not start a Netlify deploy (a deploy costs credits on the free plan). A deploy IS started
+#     when you accept removals on purpose, and once a week (Sunday) if the sheet changed, so the backup inside the website never gets old.
+name: Back up Google Sheet
+
+on:
+  schedule:
+    - cron: '23 3 * * *'
+  workflow_dispatch:
+    inputs:
+      accept_removals:
+        description: 'Accept records that were removed from the sheet on purpose (replaces the backup)'
+        type: boolean
+        default: false
+
+permissions:
+  contents: write
+
+concurrency:
+  group: backup-sheet
+  cancel-in-progress: false
+
+jobs:
+  backup:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Install (only what the backup needs)
+        run: npm ci --omit=dev
+      - name: Copy the Google Sheet into data/My_Investments.xlsx
+        env:
+          GOOGLE_SHEET_URL: ${{ secrets.GOOGLE_SHEET_URL }}
+        run: node scripts/backup-sheet.mjs ${{ inputs.accept_removals && '--force' || '' }}
+      - name: Save the backup in GitHub
+        env:
+          ACCEPT: ${{ inputs.accept_removals }}
+        run: |
+          if [ -n "$(git status --porcelain -- data/My_Investments.xlsx)" ]; then
+            msg="Back up Google Sheet [skip netlify]"
+            # A deploy is wanted when removals were accepted on purpose, and once a week (Sunday), so the copy of the backup inside the website never gets old.
+            if [ "$ACCEPT" = "true" ] || [ "$(date -u +%u)" = "7" ]; then msg="Back up Google Sheet"; fi
+            git config user.name "github-actions[bot]"
+            git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+            git add data/My_Investments.xlsx
+            git commit -m "$msg"
+            git push
+          else
+            echo "Nothing to save: the backup is already up to date."
+          fi

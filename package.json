@@ -3,7 +3,7 @@
   "private": true,
   "version": "1.0.0",
   "type": "module",
-  "description": "Personal investment tracker: reads My_Investments.xlsx, fetches live prices, calculates profit.",
+  "description": "Personal investment tracker: reads your Google Sheet (backup: My_Investments.xlsx), fetches live prices, calculates profit.",
   "scripts": {
     "dev": "concurrently -k -n api,web -c blue,magenta \"node --watch server/index.js\" \"vite --config web/vite.config.js\"",
     "build": "vite build --config web/vite.config.js",
@@ -11,7 +11,9 @@
     "demo": "cross-env PRICE_MODE=demo node server/index.js",
     "test": "node --test \"server/test/*.test.js\"",
     "check": "node server/check.js",
-    "setup": "npm install && npm run build"
+    "setup": "npm install && npm run build",
+    "backup": "node scripts/backup-sheet.mjs",
+    "check:sheet": "node scripts/backup-sheet.mjs --check"
   },
   "dependencies": {
     "express": "^4.21.2",

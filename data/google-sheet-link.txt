@@ -1,0 +1,5 @@
+# Paste the link to your Google Sheet on a new line below this one (no quotes). Lines starting with # are ignored.
+# 1. Open your sheet in Google Sheets.   2. Share  ->  General access: "Anyone with the link"  ->  role: Viewer.
+# 3. Copy the address from the browser's address bar. It looks like:
+#      https://docs.google.com/spreadsheets/d/1AbCdEfGhIjKlMnOpQrStUvWxYz.../edit
+# Leave it empty and the website simply reads the backup file (data/My_Investments.xlsx), like before.

@@ -10,7 +10,6 @@ export const Label = ({ children, className = '' }) => <div className={`text-xs 
 export const H2 = ({ children, right }) => (
   <div className="flex items-center justify-between mb-3"><h2 className="text-lg md:text-xl font-semibold text-gray-900 dark:text-gray-100">{children}</h2>{right}</div>
 );
-
 /** Pill button / chip, like the buttons on the reference site. */
 export const Pill = ({ active, onClick, children, className = '', ...p }) => (
   <button type="button" onClick={onClick} aria-pressed={active}
@@ -25,7 +24,6 @@ export const Tag = ({ children, kind = 'neutral', title }) => {
     bad: 'bg-red-50 text-red-800 border-red-200 dark:bg-red-950/40 dark:text-red-300 dark:border-red-900' }[kind];
   return <span title={title} className={`inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-medium border ${k}`}>{children}</span>;
 };
-
 /** A profit amount in green/red with an optional percentage. Shows an em dash (and the reason) when it cannot be calculated. */
 export function Delta({ value, percent, size = 'md', why, digits }) {
   const t = tone(value), big = size === 'lg';
@@ -39,7 +37,6 @@ export function Delta({ value, percent, size = 'md', why, digits }) {
   );
 }
 export const DeltaPct = ({ value, hint }) => <span className={`num ${toneClass[tone(value)]}`} title={hint}>{pct(value)}</span>;
-
 /** Which sources were tried for a price and what each one said. Tap to open; it is how you see why a price is end-of-day, approximate or missing without a computer. */
 export function Sources({ attempts, checkedAt }) {
   const tried = (attempts || []).filter((a) => !a.skipped);
@@ -51,7 +48,7 @@ export function Sources({ attempts, checkedAt }) {
       <ul className="mb-2 space-y-1.5">
         {attempts.map((a, i) => (
           <li key={i} className="flex gap-2">
-            <span className={`w-4 shrink-0 text-center ${a.skipped ? '' : a.ok ? 'text-[#248a3d] dark:text-[#30d158]' : 'text-[#d70015] dark:text-[#ff453a]'}`} aria-hidden>{a.skipped ? '–' : a.ok ? '✓' : '✕'}</span>
+            <span className={`w-4 shrink-0 text-center ${a.skipped ? '' : a.ok ? 'text-[#238639] dark:text-[#30d158]' : 'text-[#d70015] dark:text-[#ff453a]'}`} aria-hidden>{a.skipped ? '–' : a.ok ? '✓' : '✕'}</span>
             <span className="min-w-0 break-words"><span className="sr-only">{a.skipped ? 'skipped: ' : a.ok ? 'answered: ' : 'failed: '}</span><b className="font-medium text-gray-700 dark:text-gray-300">{a.source}</b>{a.skipped ? ` – ${a.skipped}` : a.ok ? (a.used ? '' : ' – answered, not needed') : ` – ${a.error}`}</span>
           </li>
         ))}
@@ -60,12 +57,13 @@ export function Sources({ attempts, checkedAt }) {
     </details>
   );
 }
-
 export const Icon = {
   refresh: (p) => <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" {...p}><path d="M21 12a9 9 0 1 1-2.64-6.36" /><path d="M21 3v6h-6" /></svg>,
   sun: (p) => <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" {...p}><circle cx="12" cy="12" r="4" /><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4" /></svg>,
   moon: (p) => <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" {...p}><path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8z" /></svg>,
   back: (p) => <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" {...p}><path d="m15 18-6-6 6-6" /></svg>,
+  pie: (p) => <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" {...p}><path d="M21.2 15.9A10 10 0 1 1 8 2.8" /><path d="M22 12A10 10 0 0 0 12 2v10z" /></svg>,
+  lock: (p) => <svg viewBox="0 0 24 24" width="30" height="30" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" {...p}><rect x="5" y="11" width="14" height="10" rx="2.5" /><path d="M8 11V8a4 4 0 0 1 8 0v3" /></svg>,
   home: (p) => <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" {...p}><path d="M3 11.5 12 4l9 7.5" /><path d="M5 10v10h14V10" /></svg>,
   list: (p) => <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" {...p}><path d="M8 6h13M8 12h13M8 18h13M3 6h.01M3 12h.01M3 18h.01" /></svg>,
   shield: (p) => <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" {...p}><path d="M12 3 4 6v6c0 4.5 3.2 7.8 8 9 4.8-1.2 8-4.5 8-9V6z" /><path d="m9 12 2 2 4-4" /></svg>,
